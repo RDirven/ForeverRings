@@ -183,6 +183,16 @@ local function CreateHeader()
 	for _, side in ipairs({ "l", "r" }) do
 		SecureButton("ForeverRingsLayer_" .. side, ns.snippets.layer, { "AnyDown", "AnyUp" }):SetAttribute("layer", side)
 	end
+	-- Secure timer for the direction snippet: hides itself after a moment, also
+	-- in combat. Out of combat the display does the same (ns.SettleAim).
+	if RegisterAutoHide then
+		local settle = CreateFrame("Frame", "ForeverRingsSettle", UIParent, "SecureHandlerBaseTemplate")
+		settle:SetSize(1, 1)
+		settle:SetPoint("TOPLEFT")
+		settle:Hide()
+		SecureHandlerWrapScript(settle, "OnHide", header, ns.snippets.settle)
+		SecureHandlerSetFrameRef(header, "settle", settle)
+	end
 	-- Covers the screen while a ring is open, so the mouse can pick too.
 	local mouse = SecureButton("ForeverRingsMouse", ns.snippets.mouse, { "LeftButtonDown", "RightButtonDown" }, header)
 	mouse:ClearAllPoints()
@@ -305,6 +315,8 @@ events:SetScript("OnEvent", function(_, event)
 			end
 		end
 		MigrateMain()
+		-- 0.6.1 could learn (and save) that up is down. Forget it.
+		ForeverRingsDB.stickYSign = nil
 		ForeverRingsDB.partyHover = ForeverRingsDB.partyHover or {}
 		ForeverRingsDB.partyOpen = ForeverRingsDB.partyOpen or "tap"
 		ForeverRingsDB.partyFill = ForeverRingsDB.partyFill or "crust"
@@ -1274,8 +1286,8 @@ function commands.debug()
 	Print(("Version %s  ·  aim %s  ·  hold camera %s"):format(
 		tostring(C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("ForeverRings", "Version")),
 		tostring(ForeverRingsDB.input), tostring(ForeverRingsDB.holdCamera)))
-	Print(("GamePadEnable %s  ·  GamePadStickAxisButtons %s  ·  stick y %s"):format(
-		cvar("GamePadEnable"), cvar("GamePadStickAxisButtons"), tostring(ForeverRingsDB.stickYSign or 1)))
+	Print(("GamePadEnable %s  ·  GamePadStickAxisButtons %s"):format(
+		cvar("GamePadEnable"), cvar("GamePadStickAxisButtons")))
 	Print(("Rings opened %d  ·  stick seen %d  ·  direction presses %d  ·  backup aims %d"):format(
 		d.opens, d.stickEvents, d.dirPresses, d.fallbackAims))
 	if d.opens == 0 then

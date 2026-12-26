@@ -276,6 +276,34 @@ local AIM_STICKS = {
 -- stick itself still reaches this frame. Out of combat we then write the aim
 -- ourselves, so aiming works and releasing the ring button (or A) picks.
 -- In combat only the secure bindings may change the ring.
+local function StickHeld(header)
+	return header:GetAttribute("held-up") or header:GetAttribute("held-right")
+		or header:GetAttribute("held-down") or header:GetAttribute("held-left")
+end
+
+local function HeldAxes(header)
+	local function Axis(plus, minus)
+		return (header:GetAttribute(plus) and 1 or 0) - (header:GetAttribute(minus) and 1 or 0)
+	end
+	return Axis("held-right", "held-left"), Axis("held-up", "held-down")
+end
+
+-- Same as the "settle" snippet, for out of combat: aim where the stick still
+-- points a moment after half of a diagonal was let go.
+function ns.SettleAim()
+	local header = ns.header
+	if InCombatLockdown() or not header:IsShown() or not header:GetAttribute("aim-dx") or not StickHeld(header) then
+		return
+	end
+	local dx, dy = HeldAxes(header)
+	if dx ~= 0 or dy ~= 0 then
+		header:SetAttribute("aim-dx", dx)
+		header:SetAttribute("aim-dy", dy)
+	end
+end
+
+local stickPeak = 0 -- furthest push since the stick was last in the middle
+
 local function OnStick(_, stick, x, y)
 	local header = ns.header
 	local wanted = AIM_STICKS[ForeverRingsDB.input]
@@ -283,14 +311,19 @@ local function OnStick(_, stick, x, y)
 		return
 	end
 	ns.diag.stickEvents = ns.diag.stickEvents + 1
-	ns.lastStickY = y
-	if InCombatLockdown() or x * x + y * y < 0.25 then
-		-- Let go: keep the last aim, like the secure code does.
+	local push = math.sqrt(x * x + y * y)
+	if push < 0.3 then
+		stickPeak = 0
+	end
+	stickPeak = math.max(stickPeak, push)
+	-- Only a stick being pushed aims. One on its way back to the middle keeps
+	-- the last aim, and the direction buttons win once they arrive.
+	if InCombatLockdown() or ns.diag.dirPresses > 0 or push < 0.5 or push < stickPeak * 0.9 then
 		return
 	end
 	ns.diag.fallbackAims = ns.diag.fallbackAims + 1
 	header:SetAttribute("aim-dx", x)
-	header:SetAttribute("aim-dy", y * (ForeverRingsDB.stickYSign or 1))
+	header:SetAttribute("aim-dy", y)
 	header:SetAttribute("moved", true)
 end
 
@@ -410,15 +443,11 @@ function ns.CreateDisplay(header)
 	end)
 	frame:SetScript("OnHide", ns.ThawCamera)
 	header:HookScript("OnAttributeChanged", function(_, name, value)
+		if name:sub(1, 5) == "held-" and not value and StickHeld(header) then
+			C_Timer.After(0.1, ns.SettleAim)
+		end
 		if value and name:sub(1, 5) == "held-" and name ~= "held-" then
 			ns.diag.dirPresses = ns.diag.dirPresses + 1
-			-- Learn which way is up from a real direction press, in case the
-			-- client reports stick y the other way round.
-			local y = ns.lastStickY
-			if y and math.abs(y) > 0.5 and (name == "held-up" or name == "held-down") then
-				local up = (name == "held-up") == (y > 0)
-				ForeverRingsDB.stickYSign = up and 1 or -1
-			end
 		end
 	end)
 	header:HookScript("OnAttributeChanged", function(_, name, value)
@@ -860,21 +889,12 @@ function Display:Flash()
 	flash:Show()
 end
 
-local function StickHeld(header)
-	return header:GetAttribute("held-up") or header:GetAttribute("held-right")
-		or header:GetAttribute("held-down") or header:GetAttribute("held-left")
-end
-
 -- Mirrors the PICK snippet so the highlight matches what will be used.
 function Display:SelectedSlice()
 	local header, n = self.header, #self.slices
-	local dx, dy = 0, 0
-	if header:GetAttribute("held-right") then dx = dx + 1 end
-	if header:GetAttribute("held-left") then dx = dx - 1 end
-	if header:GetAttribute("held-up") then dy = dy + 1 end
-	if header:GetAttribute("held-down") then dy = dy - 1 end
+	local dx, dy = header:GetAttribute("aim-dx") or 0, header:GetAttribute("aim-dy") or 0
 	if dx == 0 and dy == 0 then
-		dx, dy = header:GetAttribute("aim-dx") or 0, header:GetAttribute("aim-dy") or 0
+		dx, dy = HeldAxes(header)
 	end
 	if dx == 0 and dy == 0 then
 		local mx0, my0 = header:GetAttribute("mx0"), header:GetAttribute("my0")

@@ -158,7 +158,23 @@ function M.New(world)
 		return game.cursor[1] / self.width, game.cursor[2] / self.height
 	end
 	function Frame:Show() Blocked(self, "Show") self.shown = true end
-	function Frame:Hide() Blocked(self, "Hide") self.shown = false end
+	local RunSnippet
+	function Frame:Hide()
+		Blocked(self, "Hide")
+		local was = self.shown
+		self.shown = false
+		if was and self.wraps.OnHide then
+			RunSnippet(self.wraps.OnHide, self)
+		end
+	end
+	-- Secure timer: hides the frame a moment later, in combat too.
+	function Frame:RegisterAutoHide()
+		table.insert(game.timers, function()
+			game.inSecure = true
+			self:Hide()
+			game.inSecure = false
+		end)
+	end
 	function Frame:SetShown(on) if on then self:Show() else self:Hide() end end
 	function Frame:IsShown() return self.shown end
 	function Frame:IsVisible() return self.shown and (not self.parent or self.parent.IsVisible == nil or self.parent:IsVisible()) end
@@ -235,6 +251,15 @@ function M.New(world)
 		local fn, err = loadstring("local self, button, down = ...\n" .. body, (frame.name or "?") .. ":" .. script)
 		assert(fn, err)
 		frame.wraps[script] = { header = header, fn = fn }
+	end
+
+	RunSnippet = function(wrap, frame)
+		local before = game.inSecure
+		setfenv(wrap.fn, { owner = wrap.header, math = math, strsub = string.sub })
+		game.inSecure = true
+		local ok, err = pcall(wrap.fn, frame)
+		game.inSecure = before
+		assert(ok, err)
 	end
 
 	-- Simulates a click from a key binding: runs the wrapped snippet, then the
@@ -415,6 +440,7 @@ function M.New(world)
 			header.refs = header.refs or {}
 			header.refs[name] = frame
 		end,
+		RegisterAutoHide = function() end,
 		InCombatLockdown = function() return game.inCombat end,
 		GetCursorPosition = function() return game.cursor[1], game.cursor[2] end,
 		SetBindingClick = function(key, name, button)

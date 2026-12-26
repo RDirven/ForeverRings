@@ -121,9 +121,9 @@ Test("bag ring: usable items only, no gear, no food, no quest items, toys as toy
 	local bag = Ring(g, "bag")
 	Eq(#bag, 3, "usable count")
 	Eq(bag[1], "item:201", "potion")
-	Eq(bag[2], "item:6948", "hearthstone")
-	Eq(bag[3], 301, "toy value is the item ID")
-	Eq(g.env.ForeverRingsHeader:GetAttribute("r:bag:t3"), "toy", "toy type")
+	Eq(bag[2], 301, "toy value is the item ID")
+	Eq(g.env.ForeverRingsHeader:GetAttribute("r:bag:t2"), "toy", "toy type")
+	Eq(bag[3], "item:6948", "hearthstone")
 end)
 
 Test("quest ring: usable quest items", function()
@@ -443,13 +443,13 @@ Test("slots show cooldowns and dim what you can't use", function()
 	local slots = g.ns.display.slots
 	Eq(slots[1].icon.vertex[3], 1, "potion: not enough power is blue")
 	Eq(slots[1].icon.vertex[1], 0.45, "potion tint")
-	Eq(slots[2].icon.vertex[1], 0.4, "hearthstone unusable is dark")
-	Eq(slots[3].icon.vertex[1], 1, "toy usable")
+	Eq(slots[3].icon.vertex[1], 0.4, "hearthstone unusable is dark")
+	Eq(slots[2].icon.vertex[1], 1, "toy usable")
 	world.unusable[6948] = nil
 	for _ = 1, 15 do
 		g.Update()
 	end
-	Eq(slots[2].icon.vertex[1], 1, "updates while open")
+	Eq(slots[3].icon.vertex[1], 1, "updates while open")
 end)
 
 -- Sharing ---------------------------------------------------------------------
@@ -1341,18 +1341,86 @@ Test("in combat the backup stays out of secure state (no blocked actions)", func
 	Eq(g.ns.diag.stickEvents, 1, "but counted")
 end)
 
-Test("stick y is learned from a real direction press", function()
-	local g = Login()
-	g.Slash("bind mount M")
+-- Reported on CurseForge for 0.7.1 ------------------------------------------------
+
+Test("up stays up, whatever order the client sends the stick and its buttons in", function()
+	local g = WoW.New(World()).Login({ stickYSign = -1 })
+	Eq(g.env.ForeverRingsDB.stickYSign, nil, "a wrongly learned flip is forgotten")
+	g.Slash("bind markers M")
+	g.env.ForeverRingsHeader:SetAttribute("release-pick", nil)
 	Open(g, "M")
-	g.Stick("Right", 0, -0.9)          -- this client reports up as negative
-	g.Press("PADRSTICKUP", true)
-	Eq(g.env.ForeverRingsDB.stickYSign, -1, "flipped")
-	g.Press("PADRSTICKUP", false)
+	g.Stick("Right", 0, 1)
+	g.Press("PADRSTICKUP")
 	g.Press("M", false)
 	Open(g, "M")
-	g.Stick("Right", 0, -0.9)
-	Eq(g.env.ForeverRingsHeader:GetAttribute("aim-dy"), 0.9, "now aims up")
+	g.Press("PADRSTICKDOWN", true)    -- the button first, then the stick
+	g.Stick("Right", 0, -1)
+	Eq(g.ns.display:SelectedSlice(), 5, "down is down")
+	g.Press("PADRSTICKDOWN", false)
+	g.Press("PADRSTICKUP", true)
+	g.Stick("Right", 0, 1)
+	Eq(g.ns.display:SelectedSlice(), 1, "up is up")
+end)
+
+Test("bag ring: a potion behind eight scrolls still gets a slot", function()
+	local world = World()
+	world.bags = { [0] = {} }
+	for i = 1, 8 do
+		world.items[500 + i] = { name = "Scroll " .. i, icon = i, class = CONSUMABLE, subclass = 4, ilvl = 1, spell = 1000 + i }
+		world.bags[0][i] = 500 + i
+	end
+	world.bags[0][9] = 201
+	Eq(Ring(Login(world), "bag")[1], "item:201", "potion first")
+end)
+
+Test("bag ring: a potion counts before the client has loaded its spell", function()
+	local world = World()
+	world.items[201].spell = nil
+	local g = Login(world)
+	g.SetCombat(true)
+	Eq(Ring(g, "bag")[1], "item:201", "there in combat")
+end)
+
+for _, combat in ipairs({ false, true }) do
+	local where = combat and " (in combat)" or ""
+	Test("a diagonal springing back keeps the diagonal" .. where, function()
+		local g = Login()
+		g.Slash("bind food M")
+		g.Slash("bind bag B")
+		g.SetCombat(combat)
+		Open(g, "M")
+		g.Press("PADRSTICKUP", true)
+		g.Press("PADRSTICKRIGHT", true)
+		local aimed = g.ns.display:SelectedSlice()
+		g.Press("PADRSTICKUP", false)
+		Eq(g.ns.display:SelectedSlice(), aimed, "highlight stays")
+		g.Press("PADRSTICKRIGHT", false)
+		Eq(#g.casts, 1, "used")
+		Eq(g.casts[1].value, Ring(g, "food")[aimed], "what was highlighted")
+	end)
+
+	Test("rolling the stick from a diagonal to a side follows it, and picks what's lit" .. where, function()
+		local g = Login()
+		g.Slash("bind markers M")
+		g.SetCombat(combat)
+		Open(g, "M")
+		g.Press("PADRSTICKUP", true)
+		g.Press("PADRSTICKRIGHT", true)
+		g.Press("PADRSTICKUP", false)
+		g.RunTimers()
+		Eq(g.ns.display:SelectedSlice(), 3, "right")
+		g.Press("PADRSTICKRIGHT", false)
+		Eq(g.casts[1] and g.casts[1].value, 6, "right = third marker")
+	end)
+end
+
+Test("stick backup: a stick on its way back to the middle doesn't move the aim", function()
+	local g = Login()
+	g.Slash("bind markers M")
+	Open(g, "M")
+	g.Stick("Right", 0, 1)
+	g.Stick("Right", 0.45, 0.45)
+	Eq(g.ns.display:SelectedSlice(), 1, "still up")
 end)
 
 Test("/frings debug explains what arrives", function()

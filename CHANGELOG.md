@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.2
+
+Thanks for the reports on CurseForge, these were real bugs:
+
+- Fixed: **controls that turned upside down by themselves.** The addon tried to learn which way is up from your stick, could get it wrong, and saved it. That's gone, and a wrong saved value is cleared.
+- Fixed: **the selection changing when you let go of the stick.** What's lit is what you get: a stick springing back no longer moves the selection.
+- Fixed: **potions missing from the Bag ring.** Potions come first now, then bandages, elixirs, flasks and scrolls, and they're there in combat even if the game was still loading them. Moving items in your bags no longer moves them in the ring.
+
 ## 0.7.1
 
 - Rollouts are gone again: every ring opens as a ring. Slot keys stay.

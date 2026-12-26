@@ -80,8 +80,20 @@ local function IsFood(itemID)
 end
 
 -- Usable items for the Bag ring; quest items get their own ring.
+-- Consumables you reach for in a fight, in this order. Known by their class, so
+-- they count even while the client hasn't loaded the item's spell yet.
+local BAG_FIRST = { [1] = 1, [7] = 2, [2] = 3, [3] = 3, [4] = 4 } -- potion, bandage, elixir, flask, scroll
+
+local function BagRank(itemID)
+	local _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(itemID)
+	return classID == CLASS_CONSUMABLE and BAG_FIRST[subClassID] or 9
+end
+
 local function IsUsable(itemID)
 	local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(itemID)
+	if BagRank(itemID) < 9 then
+		return true
+	end
 	if classID == CLASS_WEAPON or classID == CLASS_ARMOR or classID == CLASS_QUEST or IsFood(itemID) then
 		return false
 	end
@@ -276,7 +288,17 @@ ns.autoRings = {
 		label = "Bag",
 		build = function()
 			local slices = {}
-			for i, id in ipairs(Truncate(ScanBags(IsUsable))) do
+			local ids = ScanBags(IsUsable)
+			-- Potions first, so they always fit, and never in bag order: moving
+			-- an item in your bags shouldn't move it in the ring.
+			table.sort(ids, function(a, b)
+				local ra, rb = BagRank(a), BagRank(b)
+				if ra ~= rb then
+					return ra < rb
+				end
+				return a < b
+			end)
+			for i, id in ipairs(Truncate(ids)) do
 				slices[i] = ItemSlice(id)
 			end
 			return slices

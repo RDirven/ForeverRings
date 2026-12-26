@@ -11,6 +11,7 @@ local function Handle(attrs)
 	function h:Show() self.shown = true end
 	function h:Hide() self.shown = false end
 	function h:IsShown() return self.shown end
+	function h:GetFrameRef(name) return self.refs and self.refs[name] end
 	function h:GetWidth() return self.w end
 	function h:GetHeight() return self.h end
 	function h:GetMousePosition() return self.mouse[1], self.mouse[2] end

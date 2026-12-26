@@ -136,21 +136,21 @@ local FIRE = [[
 	end
 ]]
 
--- Sets locals `key` and `pick`. The stick direction wins, then the last one it
--- pointed at (so letting go keeps the selection). Otherwise, once the mouse
+-- Sets locals `key` and `pick`. The last direction the stick pointed at wins
+-- (aim-dx/aim-dy, the same thing the highlight shows). Otherwise, once the mouse
 -- has moved, its direction from the middle of the ring (the screen centre)
 -- is used, wherever the mouse was when the ring opened.
 local PICK = ([[
 	local pick
 	local key = owner:GetAttribute("active")
 	local n = key and owner:GetAttribute("r:" .. key .. ":n") or 0
-	local dx, dy = 0, 0
-	if owner:GetAttribute("held-right") then dx = dx + 1 end
-	if owner:GetAttribute("held-left") then dx = dx - 1 end
-	if owner:GetAttribute("held-up") then dy = dy + 1 end
-	if owner:GetAttribute("held-down") then dy = dy - 1 end
+	local dx, dy = owner:GetAttribute("aim-dx") or 0, owner:GetAttribute("aim-dy") or 0
+	-- A sub-ring opened with the stick still pushed: it counts while held.
 	if dx == 0 and dy == 0 then
-		dx, dy = owner:GetAttribute("aim-dx") or 0, owner:GetAttribute("aim-dy") or 0
+		if owner:GetAttribute("held-right") then dx = dx + 1 end
+		if owner:GetAttribute("held-left") then dx = dx - 1 end
+		if owner:GetAttribute("held-up") then dy = dy + 1 end
+		if owner:GetAttribute("held-down") then dy = dy - 1 end
 	end
 	if dx == 0 and dy == 0 then
 		local mx, my = owner:GetMousePosition()
@@ -406,6 +406,23 @@ ns.snippets = {
 	return false
 ]],
 
+	-- The settle timer ran out: aim where the stick still points. Nothing
+	-- aimed yet (a sub-ring just opened) or nothing held: leave it.
+	settle = [[
+	if not owner:IsShown() or not owner:GetAttribute("aim-dx") then
+		return
+	end
+	local dx, dy = 0, 0
+	if owner:GetAttribute("held-right") then dx = dx + 1 end
+	if owner:GetAttribute("held-left") then dx = dx - 1 end
+	if owner:GetAttribute("held-up") then dy = dy + 1 end
+	if owner:GetAttribute("held-down") then dy = dy - 1 end
+	if dx ~= 0 or dy ~= 0 then
+		owner:SetAttribute("aim-dx", dx)
+		owner:SetAttribute("aim-dy", dy)
+	end
+]],
+
 	-- Stick/D-pad directions: diagonals are two held directions at once.
 	-- With release-pick on, letting go of the last held direction picks.
 	direction = [[
@@ -423,12 +440,20 @@ ns.snippets = {
 		owner:SetAttribute("aim-dy", dy)
 		return false
 	end
-	if not owner:IsShown() or not owner:GetAttribute("release-pick")
-		or owner:GetAttribute("r:" .. (owner:GetAttribute("active") or "") .. ":hover") then
-		return false
-	end
+	-- Half of a diagonal let go: a stick springing back, or one rolled from
+	-- up-right to right? Only time tells: the settle timer moves the aim if the
+	-- rest is still held a moment later.
 	if owner:GetAttribute("held-up") or owner:GetAttribute("held-right")
 		or owner:GetAttribute("held-down") or owner:GetAttribute("held-left") then
+		local settle = owner:IsShown() and owner:GetFrameRef("settle")
+		if settle then
+			settle:Show()
+			settle:RegisterAutoHide(0.1)
+		end
+		return false
+	end
+	if not owner:IsShown() or not owner:GetAttribute("release-pick")
+		or owner:GetAttribute("r:" .. (owner:GetAttribute("active") or "") .. ":hover") then
 		return false
 	end
 	local closeIfNothing = false
