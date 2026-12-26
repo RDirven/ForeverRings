@@ -15,6 +15,7 @@
   - **Markers**: the eight target markers, skull first. Hard to do on a controller otherwise.
   - **Party**: you and your group with health bars. Aim at someone and release to heal them without changing your target, or just target them. Built for healers on a controller. Optional: a different heal on release, A, X and Y, and fixed places by role (tank always right).
 - **Main ring with sub-rings.** One button for everything: Main → Food / Mounts / Bag / Tools / your own rings.
+- **Fixed places.** Every slot is one stick direction and stays there: adding slots never moves the others, and items in the Bag ring keep their place. In and out of combat alike.
 - **Separate rings too.** Every ring can also get its own button.
 - **Slot keys.** Give a slot its own button while the ring is open: open on X, then O = Immolate, X = Corruption. The stick still works too.
 - **Your own rings.** Spells, items, toys, mounts, your own **macros**, and other rings as sub-rings.
@@ -23,7 +24,7 @@
 - **Share rings.** `/frings export` gives a short code; friends paste it after `/frings import`.
 - **Works in combat.** Picking and using happen in secure code.
 - **Two styles.** *Clean* (round, minimal) or *Classic* (Blizzard borders).
-- **Mouse and keyboard work too.** Aim by moving the mouse, left-click to pick, right-click to go back.
+- **Mouse and keyboard work too.** Aim with the arrow keys (or WASD) or by moving the mouse. Enter or left-click picks, Esc or right-click goes back.
 - **On your action bar.** *Put on action bar* in the settings screen (or `/frings bar <ring>`) gives you a macro to drop on any action bar slot. Click it to open the ring, aim, click again (or left-click) to use.
 - **Drag and drop.** Drag spells, items, mounts and macros from your spellbook, bags or macro window straight onto a ring slot.
 
@@ -31,7 +32,7 @@
 
 1. The settings screen opens by itself the first time. Later: the **Settings** slot in your Main ring, **Options > AddOns > Forever Rings**, or `/frings`.
 2. Select **Main**, press **Y** and press the button you want for it. **L3 or back paddles** work best: you aim with the right stick, and Blizzard's gamepad UI already uses the shoulder buttons for targeting and the triggers as action bar modifiers. (A and B are kept for selecting and going back inside rings.)
-3. Close with **B**. Press your button, push the stick toward a slot and let go of the stick: that slot is used. (Turn off *Pick on stick release* in Settings to pick by releasing the ring button or pressing A instead.)
+3. Close with **B**. Press your button, push the stick toward a slot and let go of the stick: that slot is used. (Set *Use a slot by* to *Pressing a button* in Settings to pick by releasing the ring button or pressing A instead.)
 
 ## Settings screen
 
@@ -39,7 +40,8 @@ Fully playable on a controller. Mouse and keyboard work too.
 
 | Button | Does |
 |---|---|
-| **LB / RB** | Switch between Rings and Settings, or between picker categories |
+| **LB / RB** | Switch between Rings and Settings, or between picker categories. In a ring: move a slot / set its own key |
+| **Right stick** | In a ring: jump to the slot in that direction |
 | **D-pad** | Move |
 | **A** | Open a ring, choose a slot, pick an item |
 | **B** | Back / close |

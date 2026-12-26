@@ -48,6 +48,84 @@ local function SpellSlice(spellID)
 	}
 end
 
+-- Where slots sit: up, right, down, left, then the diagonals. A slot's place
+-- never depends on how many there are, so adding one never moves the others,
+-- and every slot is exactly one stick direction.
+ns.PLACES = { 0, 90, 180, 270, 45, 135, 225, 315 }
+ns.PLACE_NAMES = { "Up", "Right", "Down", "Left", "Up-right", "Down-right", "Down-left", "Up-left" }
+
+-- Angles of the slots, and the slot for each stick direction (0-7, clockwise
+-- from up). A direction between two slots belongs to neither: the aim stays
+-- where it was. The Party ring is a pizza: equal slices, every direction hits.
+function ns.Layout(slices, pizza)
+	local angles, dirs = {}, {}
+	for i = 1, #slices do
+		angles[i] = pizza and (i - 1) * 360 / #slices or ns.PLACES[i]
+	end
+	for d = 0, 7 do
+		local best, off, tie = nil, 360, false
+		for i, angle in ipairs(angles) do
+			local diff = math.abs((d * 45 - angle + 180) % 360 - 180)
+			if diff < off - 0.01 then
+				best, off, tie = i, diff, false
+			elseif diff < off + 0.01 then
+				tie = true
+			end
+		end
+		if best and (pizza or not tie) and slices[best].type then
+			dirs[d] = best
+		end
+	end
+	return angles, dirs
+end
+
+-- Keeps every item of a self-filling ring in its own place, also after a
+-- relog. ids: what should be in the ring, most important first. A place is
+-- only given away when something else needs it, so the potion you bought back
+-- lands where it always was. Returns one id or false per place.
+local function KeepPlaces(ring, ids)
+	local who = (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+	local all = ForeverRingsDB.places
+	all[who] = all[who] or {}
+	all[who][ring] = all[who][ring] or {}
+	local places, wanted, placed = all[who][ring], {}, {}
+	for i = 1, math.min(#ids, ns.MAX_SLICES) do
+		wanted[ids[i]] = true
+	end
+	for i = 1, ns.MAX_SLICES do
+		if places[i] and wanted[places[i]] then
+			placed[places[i]] = true
+		end
+	end
+	for i = 1, math.min(#ids, ns.MAX_SLICES) do
+		local id = ids[i]
+		if not placed[id] then
+			local spot
+			for p = 1, ns.MAX_SLICES do
+				if not places[p] then
+					spot = p
+					break
+				end
+			end
+			for p = 1, spot and 0 or ns.MAX_SLICES do
+				if not wanted[places[p]] then
+					spot = p
+					break
+				end
+			end
+			places[spot] = id
+		end
+	end
+	local list = {}
+	for p = 1, ns.MAX_SLICES do
+		list[p] = places[p] and wanted[places[p]] and places[p] or false
+	end
+	while list[#list] == false do
+		list[#list] = nil
+	end
+	return list
+end
+
 local function Truncate(list)
 	for i = #list, ns.MAX_SLICES + 1, -1 do
 		list[i] = nil
@@ -298,8 +376,8 @@ ns.autoRings = {
 				end
 				return a < b
 			end)
-			for i, id in ipairs(Truncate(ids)) do
-				slices[i] = ItemSlice(id)
+			for i, id in ipairs(KeepPlaces("bag", ids)) do
+				slices[i] = id and ItemSlice(id) or { name = "Empty", empty = true }
 			end
 			return slices
 		end,

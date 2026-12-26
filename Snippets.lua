@@ -18,12 +18,15 @@ local _, ns = ...
 --   r:<ring>:keys       the ring has slot keys: a tap opens it and it stays open
 --   modlayer-<MODS>     "l" or "r": which trigger the client turns into that
 --                       modifier (GamePadEmulate*), e.g. modlayer-ALT- = "l"
---   key-up/right/down/left, key-confirm, key-back   gamepad keys
+--   r:<ring>:a<i>       angle of slot i, clockwise from the top
+--   r:<ring>:d<0-7>     slot in each stick direction (0 = up, clockwise)
+--   grabs, grab<i>, grab<i>-to   keys taken while a ring is open, and the
+--                       button each one clicks
 --   tap-repeat          tapping a ring button repeats its last action
 --   release-pick        letting go of the stick picks what it pointed at
 -- Runtime state:
 --   active, sticky, depth, stack<d>, held-<dir>, moved, mx0/my0
---   aim-dx/aim-dy       last stick direction, kept after the stick is let go
+--   sel                 slot aimed at, kept after the stick is let go
 --   held                the ring button is down (not set by an action bar click)
 --   layer-l / layer-r   L2 / R2 held (when they're plain buttons)
 --   last:<ring>:t / :v / :u   last action used from each ring
@@ -31,26 +34,39 @@ local _, ns = ...
 ns.DEAD_ZONE = 40
 ns.MOVE_ZONE = 8
 
--- The direction/confirm/back keys, also with a modifier held: a pad button
--- set as Ctrl (R2 by default) turns PADRSTICKUP into CTRL-PADRSTICKUP, which
--- would otherwise miss the ring and leave the stick dead.
-local GRAB = {}
-for _, mod in ipairs({ "", "SHIFT-", "CTRL-", "ALT-", "CTRL-SHIFT-", "ALT-SHIFT-", "ALT-CTRL-" }) do
-	for _, key in ipairs({
-		{ "key-up", "ForeverRingsDir_up" }, { "key-right", "ForeverRingsDir_right" },
-		{ "key-down", "ForeverRingsDir_down" }, { "key-left", "ForeverRingsDir_left" },
-		{ "key-confirm", "ForeverRingsConfirm" }, { "key-back", "ForeverRingsBack" },
-		{ "key-x", "ForeverRingsButtonX" }, { "key-y", "ForeverRingsButtonY" },
-	}) do
-		-- The modifier travels along as the click's button ("mod-ALT-"), so
-		-- Hover cast can tell L2 + A from A.
-		GRAB[#GRAB + 1] = ('		owner:SetBindingClick(true, "%s" .. owner:GetAttribute("%s"), "%s", "%s")')
-			:format(mod, key[1], key[2], mod == "" and "LeftButton" or ("mod-" .. mod))
-	end
+-- The aim/confirm/back keys (grab<i> clicks the button named grab<i>-to), also
+-- with a modifier held: a pad button set as Ctrl (R2 by default) turns
+-- PADRSTICKUP into CTRL-PADRSTICKUP, which would otherwise miss the ring and
+-- leave the stick dead. The modifier travels along as the click's button
+-- ("mod-ALT-"), so Hover cast can tell L2 + A from A.
+local GRAB = { [[
+	for i = 1, owner:GetAttribute("grabs") or 0 do
+		local key, target = owner:GetAttribute("grab" .. i), owner:GetAttribute("grab" .. i .. "-to")
+		owner:SetBindingClick(true, key, target, "LeftButton")]] }
+for _, mod in ipairs({ "SHIFT-", "CTRL-", "ALT-", "CTRL-SHIFT-", "ALT-SHIFT-", "ALT-CTRL-" }) do
+	GRAB[#GRAB + 1] = ('		owner:SetBindingClick(true, "%s" .. key, target, "mod-%s")'):format(mod, mod)
 end
+GRAB[#GRAB + 1] = "	end"
 -- L2 / R2 as plain buttons: held state for Hover cast.
-GRAB[#GRAB + 1] = '		owner:SetBindingClick(true, "PADLTRIGGER", "ForeverRingsLayer_l")'
-GRAB[#GRAB + 1] = '		owner:SetBindingClick(true, "PADRTRIGGER", "ForeverRingsLayer_r")'
+GRAB[#GRAB + 1] = '	owner:SetBindingClick(true, "PADLTRIGGER", "ForeverRingsLayer_l")'
+GRAB[#GRAB + 1] = '	owner:SetBindingClick(true, "PADRTRIGGER", "ForeverRingsLayer_r")'
+
+-- Sets local `slot`: the slot the held stick/keys point at. Directions count
+-- clockwise from 0 (up) to 7 (up-left); one without a slot gives nil.
+local HELD = [[
+	local slot
+	do
+		local dx, dy = 0, 0
+		if owner:GetAttribute("held-right") then dx = dx + 1 end
+		if owner:GetAttribute("held-left") then dx = dx - 1 end
+		if owner:GetAttribute("held-up") then dy = dy + 1 end
+		if owner:GetAttribute("held-down") then dy = dy - 1 end
+		if dx ~= 0 or dy ~= 0 then
+			local dir = math.floor(math.deg(math.atan2(dx, dy)) / 45 + 0.5) % 8
+			slot = owner:GetAttribute("r:" .. (owner:GetAttribute("active") or "") .. ":d" .. dir)
+		end
+	end
+]]
 
 -- Expects local `openKey`. Shows the ring and grabs the direction/confirm/back
 -- keys, then the ring's own slot keys (they win over the others, so a slot can
@@ -70,8 +86,7 @@ local OPEN = [[
 			owner:SetBindingClick(true, slotKey, "ForeverRingsSlot" .. i)
 		end
 	end
-	owner:SetAttribute("aim-dx", nil)
-	owner:SetAttribute("aim-dy", nil)
+	owner:SetAttribute("sel", nil)
 	-- Read the mouse once shown: a hidden frame has no mouse position.
 	local mx, my = owner:GetMousePosition()
 	owner:SetAttribute("mx0", mx and mx * owner:GetWidth())
@@ -90,8 +105,7 @@ local CLOSE = [[
 	owner:SetAttribute("held-left", nil)
 	owner:SetAttribute("moved", nil)
 	owner:SetAttribute("held", nil)
-	owner:SetAttribute("aim-dx", nil)
-	owner:SetAttribute("aim-dy", nil)
+	owner:SetAttribute("sel", nil)
 	owner:SetAttribute("layer-l", nil)
 	owner:SetAttribute("layer-r", nil)
 ]]
@@ -136,40 +150,35 @@ local FIRE = [[
 	end
 ]]
 
--- Sets locals `key` and `pick`. The last direction the stick pointed at wins
--- (aim-dx/aim-dy, the same thing the highlight shows). Otherwise, once the mouse
--- has moved, its direction from the middle of the ring (the screen centre)
--- is used, wherever the mouse was when the ring opened.
-local PICK = ([[
-	local pick
+-- Sets locals `key` and `pick`. What the stick or keys pointed at last wins
+-- ("sel", exactly what the highlight shows). Otherwise, once the mouse has
+-- moved, the slot nearest to its direction from the middle of the ring (the
+-- screen centre), wherever the mouse was when the ring opened.
+local PICK = HELD .. ([[
 	local key = owner:GetAttribute("active")
-	local n = key and owner:GetAttribute("r:" .. key .. ":n") or 0
-	local dx, dy = owner:GetAttribute("aim-dx") or 0, owner:GetAttribute("aim-dy") or 0
 	-- A sub-ring opened with the stick still pushed: it counts while held.
-	if dx == 0 and dy == 0 then
-		if owner:GetAttribute("held-right") then dx = dx + 1 end
-		if owner:GetAttribute("held-left") then dx = dx - 1 end
-		if owner:GetAttribute("held-up") then dy = dy + 1 end
-		if owner:GetAttribute("held-down") then dy = dy - 1 end
-	end
-	if dx == 0 and dy == 0 then
+	local pick = owner:GetAttribute("sel") or slot
+	if not pick and key then
 		local mx, my = owner:GetMousePosition()
 		local mx0, my0 = owner:GetAttribute("mx0"), owner:GetAttribute("my0")
 		if mx and mx0 then
 			local w, h = owner:GetWidth(), owner:GetHeight()
 			local mvx, mvy = mx * w - mx0, my * h - my0
-			if mvx * mvx + mvy * mvy >= %d then
-				local ex, ey = mx * w - w / 2, my * h - h / 2
-				if ex * ex + ey * ey >= %d then
-					dx, dy = ex, ey
+			local ex, ey = mx * w - w / 2, my * h - h / 2
+			if mvx * mvx + mvy * mvy >= %d and ex * ex + ey * ey >= %d then
+				local angle, best = math.deg(math.atan2(ex, ey)), 360
+				for i = 1, owner:GetAttribute("r:" .. key .. ":n") or 0 do
+					local a = owner:GetAttribute("r:" .. key .. ":a" .. i) or 0
+					local off = math.abs((angle - a + 180) %% 360 - 180)
+					if off < best then
+						best, pick = off, i
+					end
+				end
+				if pick and not owner:GetAttribute("r:" .. key .. ":t" .. pick) then
+					pick = nil
 				end
 			end
 		end
-	end
-	if n > 0 and (dx ~= 0 or dy ~= 0) then
-		local step = 360 / n
-		local angle = math.deg(math.atan2(dx, dy)) %% 360
-		pick = math.floor((angle + step / 2) / step) %% n + 1
 	end
 ]]):format(ns.MOVE_ZONE * ns.MOVE_ZONE, ns.DEAD_ZONE * ns.DEAD_ZONE)
 
@@ -409,17 +418,12 @@ ns.snippets = {
 	-- The settle timer ran out: aim where the stick still points. Nothing
 	-- aimed yet (a sub-ring just opened) or nothing held: leave it.
 	settle = [[
-	if not owner:IsShown() or not owner:GetAttribute("aim-dx") then
+	if not owner:IsShown() or not owner:GetAttribute("sel") then
 		return
 	end
-	local dx, dy = 0, 0
-	if owner:GetAttribute("held-right") then dx = dx + 1 end
-	if owner:GetAttribute("held-left") then dx = dx - 1 end
-	if owner:GetAttribute("held-up") then dy = dy + 1 end
-	if owner:GetAttribute("held-down") then dy = dy - 1 end
-	if dx ~= 0 or dy ~= 0 then
-		owner:SetAttribute("aim-dx", dx)
-		owner:SetAttribute("aim-dy", dy)
+]] .. HELD .. [[
+	if slot then
+		owner:SetAttribute("sel", slot)
 	end
 ]],
 
@@ -431,13 +435,11 @@ ns.snippets = {
 	-- first) keeps what was selected.
 	if down then
 		owner:SetAttribute("moved", true)
-		local dx, dy = 0, 0
-		if owner:GetAttribute("held-right") then dx = dx + 1 end
-		if owner:GetAttribute("held-left") then dx = dx - 1 end
-		if owner:GetAttribute("held-up") then dy = dy + 1 end
-		if owner:GetAttribute("held-down") then dy = dy - 1 end
-		owner:SetAttribute("aim-dx", dx)
-		owner:SetAttribute("aim-dy", dy)
+]] .. HELD .. [[
+		-- Between two slots: keep the one you came from.
+		if slot then
+			owner:SetAttribute("sel", slot)
+		end
 		return false
 	end
 	-- Half of a diagonal let go: a stick springing back, or one rolled from

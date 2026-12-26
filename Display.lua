@@ -281,24 +281,29 @@ local function StickHeld(header)
 		or header:GetAttribute("held-down") or header:GetAttribute("held-left")
 end
 
-local function HeldAxes(header)
+-- The slot at a direction, by the open ring's own map (see ns.Layout).
+local function SlotAt(header, dx, dy)
+	if dx == 0 and dy == 0 then
+		return nil
+	end
+	local dir = math.floor(math.deg(math.atan2(dx, dy)) / 45 + 0.5) % 8
+	return header:GetAttribute("r:" .. (header:GetAttribute("active") or "") .. ":d" .. dir)
+end
+
+local function HeldSlot(header)
 	local function Axis(plus, minus)
 		return (header:GetAttribute(plus) and 1 or 0) - (header:GetAttribute(minus) and 1 or 0)
 	end
-	return Axis("held-right", "held-left"), Axis("held-up", "held-down")
+	return SlotAt(header, Axis("held-right", "held-left"), Axis("held-up", "held-down"))
 end
 
 -- Same as the "settle" snippet, for out of combat: aim where the stick still
 -- points a moment after half of a diagonal was let go.
 function ns.SettleAim()
 	local header = ns.header
-	if InCombatLockdown() or not header:IsShown() or not header:GetAttribute("aim-dx") or not StickHeld(header) then
-		return
-	end
-	local dx, dy = HeldAxes(header)
-	if dx ~= 0 or dy ~= 0 then
-		header:SetAttribute("aim-dx", dx)
-		header:SetAttribute("aim-dy", dy)
+	local slot = HeldSlot(header)
+	if slot and not InCombatLockdown() and header:IsShown() and header:GetAttribute("sel") then
+		header:SetAttribute("sel", slot)
 	end
 end
 
@@ -322,8 +327,7 @@ local function OnStick(_, stick, x, y)
 		return
 	end
 	ns.diag.fallbackAims = ns.diag.fallbackAims + 1
-	header:SetAttribute("aim-dx", x)
-	header:SetAttribute("aim-dy", y)
+	header:SetAttribute("sel", SlotAt(header, x, y) or header:GetAttribute("sel"))
 	header:SetAttribute("moved", true)
 end
 
@@ -393,6 +397,11 @@ function ns.FreezeCamera()
 	for _, cvar in ipairs(CAMERA_CVARS) do
 		local value = GetCVar and GetCVar(cvar)
 		if value then
+			-- Already as low as we set it: a crash left it there. Give back the
+			-- game's own default instead of keeping the camera stuck.
+			if (tonumber(value) or 1) <= 0.1 and GetCVarDefault then
+				value = GetCVarDefault(cvar) or value
+			end
 			saved[cvar] = value
 			SetLowest(cvar)
 		end
@@ -715,7 +724,7 @@ function Display:Render(key)
 	for i, slice in ipairs(self.slices) do
 		local slot = self.slots[i] or CreateSlot(self.frame)
 		self.slots[i] = slot
-		slot.angle = (i - 1) * 360 / n
+		slot.angle = self.slices.angles[i]
 		slot.scale = 1
 		slot.pingAge = PING_TIME
 		slot.icon:SetTexture(slice.icon or QUESTION_MARK)
@@ -723,7 +732,8 @@ function Display:Render(key)
 		slot.icon2:SetShown(slice.icon2 ~= nil)
 		slot.more:SetShown(slice.type == "ring")
 		slot.icon:SetAlpha(slice.empty and 0.25 or 1)
-		slot.icon:SetShown(self.key ~= "party")
+		slot.icon:SetShown(self.key ~= "party" and not slice.empty)
+		slot.empty = slice.empty and self.key ~= "party"
 		slot.label:SetShown(slice.unit ~= nil)
 		for _, debuff in ipairs(slot.debuffs) do
 			debuff:Hide()
@@ -823,7 +833,8 @@ end
 function Display:UpdateHint()
 	local header = self.header
 	local depth = header:GetAttribute("depth") or 0
-	local parts = { "A / click select", depth > 0 and "B / right-click back" or "B / right-click close" }
+	local parts = { ns.UsesKeyboard() and "Enter / click select" or "A / click select",
+		(ns.UsesKeyboard() and "Esc" or "B") .. (depth > 0 and " / right-click back" or " / right-click close") }
 	-- Hover cast: the spells of the layer you're on (L2 / R2 held or not).
 	if self.key == "party" and ForeverRingsDB.partyHeals == "hover" then
 		local layer = self:HoverLayer()
@@ -891,32 +902,31 @@ end
 
 -- Mirrors the PICK snippet so the highlight matches what will be used.
 function Display:SelectedSlice()
-	local header, n = self.header, #self.slices
-	local dx, dy = header:GetAttribute("aim-dx") or 0, header:GetAttribute("aim-dy") or 0
-	if dx == 0 and dy == 0 then
-		dx, dy = HeldAxes(header)
+	local header = self.header
+	local sel = header:GetAttribute("sel") or HeldSlot(header)
+	if sel then
+		return self.slices[sel] and sel
 	end
-	if dx == 0 and dy == 0 then
-		local mx0, my0 = header:GetAttribute("mx0"), header:GetAttribute("my0")
-		if mx0 then
-			local cx, cy = GetCursorPosition()
-			local scale = header:GetEffectiveScale()
-			local x, y = cx / scale - header:GetLeft(), cy / scale - header:GetBottom()
-			local mvx, mvy = x - mx0, y - my0
-			if mvx * mvx + mvy * mvy >= ns.MOVE_ZONE * ns.MOVE_ZONE then
-				local ex, ey = x - header:GetWidth() / 2, y - header:GetHeight() / 2
-				if ex * ex + ey * ey >= ns.DEAD_ZONE * ns.DEAD_ZONE then
-					dx, dy = ex, ey
-				end
-			end
-		end
-	end
-	if n == 0 or (dx == 0 and dy == 0) then
+	local mx0, my0 = header:GetAttribute("mx0"), header:GetAttribute("my0")
+	if not mx0 then
 		return nil
 	end
-	local step = 360 / n
-	local angle = math.deg(math.atan2(dx, dy)) % 360
-	return math.floor((angle + step / 2) / step) % n + 1
+	local cx, cy = GetCursorPosition()
+	local scale = header:GetEffectiveScale()
+	local x, y = cx / scale - header:GetLeft(), cy / scale - header:GetBottom()
+	local mvx, mvy = x - mx0, y - my0
+	local ex, ey = x - header:GetWidth() / 2, y - header:GetHeight() / 2
+	if mvx * mvx + mvy * mvy < ns.MOVE_ZONE * ns.MOVE_ZONE or ex * ex + ey * ey < ns.DEAD_ZONE * ns.DEAD_ZONE then
+		return nil
+	end
+	local angle, best, pick = math.deg(math.atan2(ex, ey)), 360, nil
+	for i, a in ipairs(self.slices.angles or {}) do
+		local off = math.abs((angle - a + 180) % 360 - 180)
+		if off < best then
+			best, pick = off, i
+		end
+	end
+	return pick and self.slices[pick].type and pick or nil
 end
 
 local function PlaceOnCircle(region, frame, angle, radius)
@@ -1056,7 +1066,7 @@ function Display:Animate(elapsed)
 			slot.rim:SetAlpha(0.6 + 0.4 * math.sin(self.time * 6))
 		else
 			slot.rim:SetVertexColor(1, 1, 1)
-			slot.rim:SetAlpha(0.3)
+			slot.rim:SetAlpha(slot.empty and 0.1 or 0.3)
 		end
 		slot.pingAge = slot.pingAge + elapsed
 		local ping = Clamp(slot.pingAge / PING_TIME)

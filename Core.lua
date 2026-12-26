@@ -16,6 +16,10 @@ local INPUTS = {
 	lstick = { "PADLSTICKUP", "PADLSTICKRIGHT", "PADLSTICKDOWN", "PADLSTICKLEFT" },
 	dpad = { "PADDUP", "PADDRIGHT", "PADDDOWN", "PADDLEFT" },
 }
+local ARROWS, WASD = { "UP", "RIGHT", "DOWN", "LEFT" }, { "W", "D", "S", "A" }
+local KEYBOARD = { arrows = { ARROWS }, wasd = { ARROWS, WASD } }
+ns.KEYBOARDS = { "arrows", "wasd", "off" }
+ns.KEYBOARD_LABELS = { arrows = "Arrow keys", wasd = "Arrows + WASD", off = "Off" }
 local DIRECTIONS = { "up", "right", "down", "left" }
 
 -- Not every client defines it. Character macros start after the general ones.
@@ -47,6 +51,9 @@ local DEFAULTS = {
 	partyBuffs = "hots",  -- your buffs shown: "hots" (up to five minutes) | "all"
 	hiddenBuffs = {},     -- [lower-case name] = true: never shown on the Party ring
 	last = {},
+	keyboard = "arrows", -- aim with "arrows" | "wasd" (arrows and WASD) | "off"
+	places = {},        -- [character][ring] = { itemID per place }, for rings that fill themselves
+	layout = 1,         -- slots have fixed places (see ns.PLACES)
 	binds = {},         -- [ring] = key, applied as priority override bindings
 	rings = {
 		main = { label = "Main", slots = { { ring = "food" }, { ring = "mount" }, { ring = "bag" }, { ring = "quest" }, { ring = "markers" }, { ring = "tools" }, { ring = "menu" }, { settings = true } } },
@@ -68,6 +75,26 @@ local function MigrateMain()
 	for _, old in ipairs(OLD_DEFAULT_MAINS) do
 		if layout == old then
 			main.slots = CopyTable(DEFAULTS.rings.main.slots)
+		end
+	end
+end
+
+-- Before 1.0 slots went round clockwise. Rings with more than four slots get
+-- reordered once, so everything keeps the direction it was closest to.
+local function MigrateLayout()
+	for _, ring in pairs(ForeverRingsDB.rings) do
+		local n = math.min(#ring.slots, ns.MAX_SLICES)
+		if n > 4 then
+			local order = {}
+			for i = 1, n do
+				order[i] = i
+			end
+			table.sort(order, function(a, b) return ns.PLACES[a] < ns.PLACES[b] end)
+			local moved = {}
+			for i = 1, n do
+				moved[order[i]] = ring.slots[i]
+			end
+			ring.slots = moved
 		end
 	end
 end
@@ -124,13 +151,34 @@ end
 local function ApplyInput()
 	EnsureStickButtons()
 	local keys = INPUTS[ForeverRingsDB.input] or INPUTS.rstick
-	for i, dir in ipairs(DIRECTIONS) do
-		header:SetAttribute("key-" .. dir, keys[i])
+	-- What a ring takes while it's open. A key that opens a ring itself keeps
+	-- doing that.
+	local taken, grabs = {}, 0
+	for _, binding in pairs(ForeverRingsDB.binds) do
+		taken[binding] = true
 	end
-	header:SetAttribute("key-confirm", ForeverRingsDB.confirm)
-	header:SetAttribute("key-back", ForeverRingsDB.back)
-	header:SetAttribute("key-x", "PAD3")
-	header:SetAttribute("key-y", "PAD4")
+	local function Grab(key, target)
+		if not taken[key] then
+			grabs = grabs + 1
+			header:SetAttribute("grab" .. grabs, key)
+			header:SetAttribute("grab" .. grabs .. "-to", "ForeverRings" .. target)
+		end
+	end
+	for i, dir in ipairs(DIRECTIONS) do
+		Grab(keys[i], "Dir_" .. dir)
+		for _, set in ipairs(KEYBOARD[ForeverRingsDB.keyboard] or {}) do
+			Grab(set[i], "Dir_" .. dir)
+		end
+	end
+	Grab(ForeverRingsDB.confirm, "Confirm")
+	Grab(ForeverRingsDB.back, "Back")
+	Grab("PAD3", "ButtonX")
+	Grab("PAD4", "ButtonY")
+	if KEYBOARD[ForeverRingsDB.keyboard] then
+		Grab("ENTER", "Confirm")
+		Grab("ESCAPE", "Back")
+	end
+	header:SetAttribute("grabs", grabs)
 	header:SetAttribute("tap-repeat", ForeverRingsDB.tapRepeat or nil)
 	-- Triggers the client turns into modifiers: L2 + A arrives as ALT-PAD1.
 	local sideOf = {}
@@ -220,6 +268,7 @@ local function ApplyRingBindings()
 	if InCombatLockdown() then
 		return
 	end
+	ApplyInput()
 	ClearOverrideBindings(binder)
 	if ns.configOpen then
 		return
@@ -260,6 +309,12 @@ local function RefreshAll()
 			header:SetAttribute(prefix .. "k" .. i, slice and slice.bind)
 		end
 		header:SetAttribute(prefix .. "n", #slices)
+		local angles, dirs = ns.Layout(slices, key == "party")
+		slices.angles, slices.dirs = angles, dirs
+		for i = 1, ns.MAX_SLICES do
+			header:SetAttribute(prefix .. "a" .. i, angles[i])
+			header:SetAttribute(prefix .. "d" .. (i - 1), dirs[i - 1])
+		end
 		local keyed
 		for _, slice in ipairs(slices) do
 			keyed = keyed or slice.bind ~= nil
@@ -308,6 +363,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
+		local old = ForeverRingsDB and ForeverRingsDB.rings and not ForeverRingsDB.layout
 		ForeverRingsDB = ForeverRingsDB or {}
 		for k, v in pairs(DEFAULTS) do
 			if ForeverRingsDB[k] == nil then
@@ -315,6 +371,9 @@ events:SetScript("OnEvent", function(_, event)
 			end
 		end
 		MigrateMain()
+		if old then
+			MigrateLayout()
+		end
 		-- 0.6.1 could learn (and save) that up is down. Forget it.
 		ForeverRingsDB.stickYSign = nil
 		ForeverRingsDB.partyHover = ForeverRingsDB.partyHover or {}
@@ -651,9 +710,25 @@ function ns.RemoveSlot(key, index)
 	elseif not (ring and ring.slots[index]) then
 		return nil, "No slot " .. index .. " in '" .. key .. "'."
 	end
-	local entry = table.remove(ring.slots, index)
+	-- The last slot fills the gap, so the others keep their places.
+	local entry = ring.slots[index]
+	ring.slots[index] = ring.slots[#ring.slots]
+	ring.slots[#ring.slots] = nil
 	RefreshAll()
 	return entry
+end
+
+-- Two slots trade places (their keys move along).
+function ns.SwapSlots(key, a, b)
+	local ring = ForeverRingsDB.rings[key]
+	if InCombatLockdown() then
+		return nil, COMBAT
+	elseif not (ring and ring.slots[a] and ring.slots[b]) then
+		return nil, "Pick another filled slot to swap with."
+	end
+	ring.slots[a], ring.slots[b] = ring.slots[b], ring.slots[a]
+	RefreshAll()
+	return true
 end
 
 -- Buttons Blizzard's own gamepad UI already uses. Allowed, but worth a warning.
@@ -1003,6 +1078,20 @@ function ns.SetInput(name)
 	ForeverRingsDB.input = name
 	ApplyInput()
 	return true
+end
+
+function ns.SetKeyboard(name)
+	if InCombatLockdown() then
+		return nil, COMBAT
+	end
+	ForeverRingsDB.keyboard = name
+	ApplyInput()
+	return true
+end
+
+-- Hints name the keyboard's keys when the controller is off.
+function ns.UsesKeyboard()
+	return GetCVar ~= nil and GetCVar("GamePadEnable") == "0"
 end
 
 -- Sharing -------------------------------------------------------------------

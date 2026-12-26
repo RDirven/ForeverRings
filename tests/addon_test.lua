@@ -90,7 +90,7 @@ Test("an untouched old default Main gets Quest and Markers; a custom Main is kep
 	local v040 = { rings = { main = { label = "Main", slots = { { ring = "food" }, { ring = "mount" }, { ring = "bag" }, { ring = "quest" }, { ring = "markers" }, { ring = "tools" } } }, tools = { label = "Tools", slots = {} } } }
 	Eq(#Ring(Login(nil, v040), "main"), 8, "0.4.0 default upgraded too")
 	local v050 = { rings = { main = { label = "Main", slots = { { ring = "food" }, { ring = "mount" }, { ring = "bag" }, { ring = "quest" }, { ring = "markers" }, { ring = "tools" }, { settings = true } } }, tools = { label = "Tools", slots = {} } } }
-	Eq(Ring(Login(nil, v050), "main")[7], "menu", "0.5 default gets the Menu ring")
+	Eq(Ring(Login(nil, v050), "main")[4], "menu", "0.5 default gets the Menu ring, on the left where it was")
 	local custom = { rings = { main = { label = "Main", slots = { { ring = "food" }, { ring = "tools" } } }, tools = { label = "Tools", slots = {} } } }
 	Eq(#Ring(Login(nil, custom), "main"), 2, "kept")
 end)
@@ -250,7 +250,7 @@ Test("B backs out of a sub-ring, then closes", function()
 	g.Press("PADLSHOULDER", true)
 	g.Press("PADRSTICKDOWN", true)
 	g.Press("PADLSHOULDER", false)
-	Eq(h:GetAttribute("active"), "markers", "down = markers ring")
+	Eq(h:GetAttribute("active"), "bag", "down = bag ring")
 	g.Press("PAD2", true)
 	Eq(h:GetAttribute("active"), "main", "back to main")
 	g.Press("PAD2", true)
@@ -263,10 +263,12 @@ Test("the whole flow works in combat without blocked actions", function()
 	g.Slash("bind main PADLSHOULDER")
 	g.SetCombat(true)
 	g.Press("PADLSHOULDER", true)
-	g.Press("PADRSTICKDOWN", true)
+	g.Press("PADRSTICKUP", true)
+	g.Press("PADRSTICKRIGHT", true)
 	g.Press("PADLSHOULDER", false)
 	g.Update()
-	g.Press("PADRSTICKDOWN", false)
+	g.Press("PADRSTICKUP", false)
+	g.Press("PADRSTICKRIGHT", false)
 	g.Press("PADRSTICKUP", true)
 	g.Press("PAD1", true)
 	Eq(g.marks.target, 8, "marker in combat")
@@ -1328,7 +1330,7 @@ Test("the other stick and other rings' sticks are ignored", function()
 	g.Slash("bind mount M")
 	Open(g, "M")
 	g.Stick("Left", 0, 1)
-	Eq(g.env.ForeverRingsHeader:GetAttribute("aim-dx"), nil, "left stick doesn't aim")
+	Eq(g.env.ForeverRingsHeader:GetAttribute("sel"), nil, "left stick doesn't aim")
 end)
 
 Test("in combat the backup stays out of secure state (no blocked actions)", function()
@@ -1337,7 +1339,7 @@ Test("in combat the backup stays out of secure state (no blocked actions)", func
 	g.SetCombat(true)
 	Open(g, "M")
 	g.Stick("Right", 0, 1)
-	Eq(g.env.ForeverRingsHeader:GetAttribute("aim-dx"), nil, "not written in combat")
+	Eq(g.env.ForeverRingsHeader:GetAttribute("sel"), nil, "not written in combat")
 	Eq(g.ns.diag.stickEvents, 1, "but counted")
 end)
 
@@ -1355,7 +1357,7 @@ Test("up stays up, whatever order the client sends the stick and its buttons in"
 	Open(g, "M")
 	g.Press("PADRSTICKDOWN", true)    -- the button first, then the stick
 	g.Stick("Right", 0, -1)
-	Eq(g.ns.display:SelectedSlice(), 5, "down is down")
+	Eq(g.ns.display:SelectedSlice(), 3, "down is down")
 	g.Press("PADRSTICKDOWN", false)
 	g.Press("PADRSTICKUP", true)
 	g.Stick("Right", 0, 1)
@@ -1408,9 +1410,9 @@ for _, combat in ipairs({ false, true }) do
 		g.Press("PADRSTICKRIGHT", true)
 		g.Press("PADRSTICKUP", false)
 		g.RunTimers()
-		Eq(g.ns.display:SelectedSlice(), 3, "right")
+		Eq(g.ns.display:SelectedSlice(), 2, "right")
 		g.Press("PADRSTICKRIGHT", false)
-		Eq(g.casts[1] and g.casts[1].value, 6, "right = third marker")
+		Eq(g.casts[1] and g.casts[1].value, 7, "right = second marker")
 	end)
 end
 
@@ -1436,6 +1438,112 @@ Test("/frings debug explains what arrives", function()
 	g.Press("PADRSTICKUP", false)
 	g.Press("M", false)
 	Has(g.Slash("debug"), "both arrive", "all good")
+end)
+
+-- 1.0 --------------------------------------------------------------------------
+
+local function Custom(n, extra)
+	local slots = {}
+	for i = 1, n do slots[i] = { kind = "spell", id = i } end
+	local db = { rings = { main = { label = "Main", slots = { { ring = "food" } } }, tools = { label = "Tools", slots = {} }, big = { label = "Big", slots = slots } } }
+	for k, v in pairs(extra or {}) do db[k] = v end
+	return db
+end
+
+Test("rings from before 1.0 keep every slot in its direction, once", function()
+	local g = Login(nil, Custom(8))
+	local h = g.env.ForeverRingsHeader
+	for i = 1, 8 do
+		Eq(h:GetAttribute("r:big:v" .. h:GetAttribute("r:big:d" .. (i - 1))), i, "direction " .. (i - 1))
+	end
+	Eq(g.env.ForeverRingsDB.layout, 1, "remembered")
+	Eq(Ring(Login(nil, Custom(8, { layout = 1 })), "big")[2], 2, "not reordered again")
+	Eq(Ring(Login(nil, Custom(4)), "big")[2], 2, "four slots already fit")
+end)
+
+Test("removing a slot leaves the others where they are", function()
+	local g = Login(nil, Custom(5, { layout = 1 }))
+	g.Slash("remove big 2")
+	Eq(table.concat(Ring(g, "big"), " "), "1 5 3 4", "the last one fills the gap")
+end)
+
+Test("bag ring: items keep their place when others come and go, also after a relog", function()
+	local world = World()
+	world.bags = { [0] = { 6948, 301 } }
+	local g = Login(world)
+	Eq(Ring(g, "bag")[1], 301, "toy up")
+	world.bags[0][3] = 201
+	g.Fire("BAG_UPDATE_DELAYED") g.RunTimers()
+	Eq(Ring(g, "bag")[1], 301, "toy stays up")
+	Eq(Ring(g, "bag")[3], "item:6948" == Ring(g, "bag")[2] and "item:201" or nil, "potion takes a free place")
+	world.bags[0][2] = nil
+	g.Fire("BAG_UPDATE_DELAYED") g.RunTimers()
+	local h = g.env.ForeverRingsHeader
+	Eq(h:GetAttribute("r:bag:v1"), nil, "up is empty now")
+	Eq(h:GetAttribute("r:bag:d0"), nil, "and can't be picked")
+	Eq(h:GetAttribute("r:bag:v3"), "item:201", "potion didn't move")
+	local again = Login(world, g.env.ForeverRingsDB)
+	Eq(again.env.ForeverRingsHeader:GetAttribute("r:bag:v3"), "item:201", "nor after a relog")
+end)
+
+for _, combat in ipairs({ false, true }) do
+	local where = combat and " (in combat)" or ""
+	Test("keyboard: arrows aim, letting go uses; Enter and Esc work" .. where, function()
+		local g = Login()
+		local h = g.env.ForeverRingsHeader
+		g.Slash("bind markers Q")
+		g.SetCombat(combat)
+		g.Press("Q")
+		Eq(h:IsShown(), false, "a tap closes")
+		g.Press("Q", true)
+		g.Press("UP", true)
+		g.Press("RIGHT", true)
+		Eq(g.ns.display:SelectedSlice(), 5, "up-right")
+		g.Press("RIGHT", false)
+		g.Press("UP", false)
+		Eq(g.marks.target, 4, "used")
+		g.Press("Q", false)
+		g.Press("Q", true)
+		g.Press("ESCAPE", true)
+		Eq(h:IsShown(), false, "Esc closes")
+		Eq(h.overrides.UP, nil, "arrows given back")
+	end)
+end
+
+Test("keyboard: WASD is optional, and a ring's own key is left alone", function()
+	local g = Login()
+	g.Slash("bind markers Q")
+	g.Press("Q", true)
+	Eq(g.env.ForeverRingsHeader.overrides.W, nil, "W still walks")
+	g.Press("ESCAPE")
+	g.ns.SetKeyboard("wasd")
+	g.Slash("bind food D")
+	g.Press("Q", true)
+	Eq(g.env.ForeverRingsHeader.overrides.W.name, "ForeverRingsDir_up", "W aims")
+	Eq(g.env.ForeverRingsHeader.overrides.D, nil, "D opens a ring, so it isn't taken")
+	g.Press("ESCAPE")
+	g.ns.SetKeyboard("off")
+	g.Press("Q", true)
+	Eq(g.env.ForeverRingsHeader.overrides.UP, nil, "off")
+	Eq(g.env.ForeverRingsHeader.overrides.ENTER, nil, "Enter too")
+end)
+
+Test("what's lit is what you get: every direction on every ring size", function()
+	local combos = { { "UP" }, { "UP", "RIGHT" }, { "RIGHT" }, { "DOWN", "RIGHT" }, { "DOWN" }, { "DOWN", "LEFT" }, { "LEFT" }, { "UP", "LEFT" } }
+	for n = 1, 8 do
+		local g = Login(nil, Custom(n, { layout = 1 }))
+		g.Slash("bind big Q")
+		for _, combo in ipairs(combos) do
+			g.casts = {}
+			g.Press("Q", true)
+			for _, d in ipairs(combo) do g.Press("PADRSTICK" .. d, true) end
+			local lit = g.ns.display:SelectedSlice()
+			for _, d in ipairs(combo) do g.Press("PADRSTICK" .. d, false) end
+			Eq(g.casts[1] and g.casts[1].value, lit, n .. " slots, " .. table.concat(combo, "+"))
+			g.Press("ESCAPE")
+			g.Press("Q", false)
+		end
+	end
 end)
 
 print(("%d passed, %d failed"):format(passed, failed))

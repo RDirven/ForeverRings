@@ -5,6 +5,8 @@ local _, ns = ...
 --   D-pad     move
 --   A         open / choose        B   back / close
 --   X         clear / delete       Y   set a button for the ring
+--   In a ring: right stick jumps to the slot in that direction, LB moves a
+--   slot, RB gives it its own key
 -- Keyboard (arrows, Enter, Esc, Tab, Delete) and mouse work as well: click
 -- rows, tabs and slots, right-click a slot to clear it, and drag spells, items,
 -- mounts and macros straight onto a slot.
@@ -38,7 +40,8 @@ local KEYS = {
 	PAD1 = "accept", ENTER = "accept",
 	PAD2 = "back", ESCAPE = "back",
 	PAD3 = "x", DELETE = "x",
-	PAD4 = "y",
+	PAD4 = "y", F2 = "y",
+	M = "move",
 	PADLSHOULDER = "prevTab", PADRSHOULDER = "nextTab", TAB = "nextTab",
 }
 
@@ -61,6 +64,9 @@ local state = {
 	barPick = nil,      -- ring waiting for an action bar button (capture = "bar")
 	confirmDelete = nil,
 	message = nil,
+	page = "main",      -- settings tab: "main" | "party" | "more"
+	moving = nil,       -- ring editor: slot being moved
+	keyboard = nil,     -- last input was a key, not the gamepad: hints name keys
 	col = nil,          -- ring list: focused row button (gamepad), index into CELLS
 }
 
@@ -196,7 +202,7 @@ local PICKERS = {
 }
 
 local WELCOME = "|cff59bfffWelcome to Forever Rings!|r\n\n"
-	.. "1. Main is selected. Press |cffffffffY|r (or Set key), then the\n   action bar button where it should go.\n"
+	.. "1. Main is selected. Press |cffffffffY|r (F2, or Set key), then the\n   action bar button where it should go.\n"
 	.. "2. Press that button to open the ring, aim with the\n   stick, let go to use.\n\n"
 	.. "The Settings slot in Main brings you back here."
 
@@ -221,118 +227,148 @@ local function BindingText(binding)
 	return binding and (GetBindingText and GetBindingText(binding) or binding) or "|cff888888none|r"
 end
 
-local SETTINGS = {
-	{
-		label = "Style",
-		value = function() return ForeverRingsDB.style == "classic" and "Classic" or "Clean" end,
-		help = "Clean: round icons on a dark disc.\nClassic: Blizzard-style borders and glow.",
-		change = function(step) ns.SetStyle(Cycle(ns.STYLES, ForeverRingsDB.style, step)) return true end,
+-- Three short pages. "main" has what most people change.
+local PAGES = {
+	main = {
+		{
+			label = "Aim with",
+			value = function() return ns.INPUT_LABELS[ForeverRingsDB.input] end,
+			help = "What you point with while a ring is open.\nA always selects, B always goes back.",
+			change = function(step) return ns.SetInput(Cycle(ns.INPUTS, ForeverRingsDB.input, step)) end,
+		},
+		{
+			label = "Use a slot by",
+			value = function() return ForeverRingsDB.releasePick and "Letting go of the stick" or "Pressing a button" end,
+			help = "Letting go: aim, let go of the stick or arrow key,\nand that slot is used.\nPressing: aim, then press A (Enter) or the ring's\nbutton. Take your time, nothing fires by itself.",
+			change = function() return ns.SetReleasePick(not ForeverRingsDB.releasePick) end,
+		},
+		{
+			label = "Keyboard",
+			value = function() return ns.KEYBOARD_LABELS[ForeverRingsDB.keyboard] end,
+			help = "Keys that aim while a ring is open. Enter selects,\nEsc goes back. With WASD you stand still while\na ring is open.",
+			change = function(step) return ns.SetKeyboard(Cycle(ns.KEYBOARDS, ForeverRingsDB.keyboard, step)) end,
+		},
+		{
+			label = "Ring size",
+			value = function() return math.floor((ForeverRingsDB.scale or 1) * 100 + 0.5) .. "%" end,
+			help = "How big the rings are on screen.",
+			change = function(step) ns.SetScale(Cycle(ns.SCALES, ForeverRingsDB.scale or 1, step)) return true end,
+		},
+		{
+			label = "Vibration",
+			value = function() return ForeverRingsDB.vibration and "On" or "Off" end,
+			help = "A short rumble when the stick moves to another slot.",
+			change = function() ns.SetVibration(not ForeverRingsDB.vibration) return true end,
+		},
+		{
+			label = "Settings button",
+			value = function() return BindingText(GetBindingKey("FOREVERRINGS_CONFIG")) end,
+			help = "Press A, then the button that should open this screen.\nOr type /frings.",
+			accept = "capture",
+		},
+		{
+			label = "Party ring",
+			value = function() return ">" end,
+			help = "For healers: what the Party ring casts and shows.",
+			page = "party",
+		},
+		{
+			label = "More",
+			value = function() return ">" end,
+			help = "Looks, tap to repeat, the camera, and resetting Main.",
+			page = "more",
+		},
 	},
-	{
-		label = "Aim with",
-		value = function() return ns.INPUT_LABELS[ForeverRingsDB.input] end,
-		help = "What you point with while a ring is open.\nA always selects, B always goes back.",
-		change = function(step) return ns.SetInput(Cycle(ns.INPUTS, ForeverRingsDB.input, step)) end,
+	party = {
+		{
+			label = "Party heals",
+			value = function()
+				local mode = ForeverRingsDB.partyHeals
+				return mode == "hover" and "Hover cast" or mode == "buttons" and "Spell per button" or "One spell"
+			end,
+			help = "One spell: aim at someone and release to cast it.\nSpell per button: release, A, X and Y each cast\ntheir own heal on whoever you aim at.",
+			change = function(step)
+				local modes = { "one", "buttons", "hover" }
+				local now = 1
+				for i, m in ipairs(modes) do
+					if m == ForeverRingsDB.partyHeals then now = i end
+				end
+				return ns.SetPartyHeals(modes[(now - 1 + (step or 1)) % #modes + 1])
+			end,
+		},
+		{
+			label = "Party button",
+			value = function()
+				local how = ForeverRingsDB.partyOpen
+				return how == "hold" and "Hold" or how == "toggle" and "Toggle" or "Tap"
+			end,
+			help = "Hover cast. Tap: tap, aim, one heal, it closes.\nToggle: tap, heal as many as you like, tap again\nto close. Hold: open while you hold the button, let\ngo to close (needs a key: /frings bind party <key>).",
+			change = function(step)
+				local order = { "tap", "toggle", "hold" }
+				local now = 1
+				for i, how in ipairs(order) do
+					if how == ForeverRingsDB.partyOpen then now = i end
+				end
+				return ns.SetPartyOpen(order[(now - 1 + (step or 1)) % #order + 1])
+			end,
+		},
+		{
+			label = "Party order",
+			value = function() return ForeverRingsDB.partyOrder == "role" and "By role" or "Group order" end,
+			help = "By role: you on top, the tank always right, a\nhealer left and DPS below, so they never move.\nGroup order: everyone in the order of your group.",
+			change = function() return ns.SetPartyOrder(ForeverRingsDB.partyOrder == "role" and "group" or "role") end,
+		},
+		{
+			label = "Health fills from",
+			value = function() return ForeverRingsDB.partyFill == "centre" and "Centre" or "Crust" end,
+			help = "Party ring. Crust: a slice fills from the outside\nin, so it empties toward the crust. Centre: it fills\nfrom the middle out.",
+			change = function() ns.SetPartyFill(ForeverRingsDB.partyFill == "centre" and "crust" or "centre") return true end,
+		},
+		{
+			label = "Your buffs",
+			value = function() return ForeverRingsDB.partyBuffs == "all" and "All" or "HoTs only" end,
+			help = "Party ring: which of your buffs show (green circle\nand icons). HoTs only skips anything over five minutes,\nlike Blessing of the Bronze. Hide one by name with\n/frings hidebuff <name>.",
+			change = function() ns.SetPartyBuffs(ForeverRingsDB.partyBuffs == "all" and "hots" or "all") return true end,
+		},
 	},
-	{
-		label = "Ring size",
-		value = function() return math.floor((ForeverRingsDB.scale or 1) * 100 + 0.5) .. "%" end,
-		help = "How big the rings are on screen.",
-		change = function(step) ns.SetScale(Cycle(ns.SCALES, ForeverRingsDB.scale or 1, step)) return true end,
-	},
-	{
-		label = "Pick on stick release",
-		value = function() return ForeverRingsDB.releasePick and "On" or "Off" end,
-		help = "On: aim, let go of the stick, and that slot is used.\nOff: letting go keeps the selection; release the\nring button or press A to use it.",
-		change = function() return ns.SetReleasePick(not ForeverRingsDB.releasePick) end,
-	},
-	{
-		label = "Hold still while aiming",
-		value = function() return ForeverRingsDB.holdCamera and "On" or "Off" end,
-		help = "While a ring is open, the stick you aim with only\naims: the right stick doesn't turn the camera, the\nleft stick doesn't walk.",
-		change = function() ns.SetHoldCamera(not ForeverRingsDB.holdCamera) return true end,
-	},
-	{
-		label = "Tap to repeat",
-		value = function() return ForeverRingsDB.tapRepeat and "On" or "Off" end,
-		help = "Tap a ring button without aiming to use the\nlast thing you picked from that ring again.",
-		change = function() return ns.SetTapRepeat(not ForeverRingsDB.tapRepeat) end,
-	},
-	{
-		label = "Vibration",
-		value = function() return ForeverRingsDB.vibration and "On" or "Off" end,
-		help = "A short rumble when the stick moves to another slot.",
-		change = function() ns.SetVibration(not ForeverRingsDB.vibration) return true end,
-	},
-	{
-		label = "Settings button",
-		value = function() return BindingText(GetBindingKey("FOREVERRINGS_CONFIG")) end,
-		help = "Press A, then the button that should open this screen.\nOr type /frings.",
-		accept = "capture",
-	},
-	{
-		label = "Party heals",
-		value = function()
-			local mode = ForeverRingsDB.partyHeals
-			return mode == "hover" and "Hover cast" or mode == "buttons" and "Spell per button" or "One spell"
-		end,
-		help = "One spell: aim at someone and release to cast it.\nSpell per button: release, A, X and Y each cast\ntheir own heal on whoever you aim at.",
-		change = function(step)
-			local modes = { "one", "buttons", "hover" }
-			local now = 1
-			for i, m in ipairs(modes) do
-				if m == ForeverRingsDB.partyHeals then now = i end
-			end
-			return ns.SetPartyHeals(modes[(now - 1 + (step or 1)) % #modes + 1])
-		end,
-	},
-	{
-		label = "Party button",
-		value = function()
-			local how = ForeverRingsDB.partyOpen
-			return how == "hold" and "Hold" or how == "toggle" and "Toggle" or "Tap"
-		end,
-		help = "Hover cast. Tap: tap, aim, one heal, it closes.\nToggle: tap, heal as many as you like, tap again\nto close. Hold: open while you hold the button, let\ngo to close (needs a key: /frings bind party <key>).",
-		change = function(step)
-			local order = { "tap", "toggle", "hold" }
-			local now = 1
-			for i, how in ipairs(order) do
-				if how == ForeverRingsDB.partyOpen then now = i end
-			end
-			return ns.SetPartyOpen(order[(now - 1 + (step or 1)) % #order + 1])
-		end,
-	},
-	{
-		label = "Health fills from",
-		value = function() return ForeverRingsDB.partyFill == "centre" and "Centre" or "Crust" end,
-		help = "Party ring. Crust: a slice fills from the outside\nin, so it empties toward the crust. Centre: it fills\nfrom the middle out.",
-		change = function() ns.SetPartyFill(ForeverRingsDB.partyFill == "centre" and "crust" or "centre") return true end,
-	},
-	{
-		label = "Your buffs",
-		value = function() return ForeverRingsDB.partyBuffs == "all" and "All" or "HoTs only" end,
-		help = "Party ring: which of your buffs show (green circle\nand icons). HoTs only skips anything over five minutes,\nlike Blessing of the Bronze. Hide one by name with\n/frings hidebuff <name>.",
-		change = function() ns.SetPartyBuffs(ForeverRingsDB.partyBuffs == "all" and "hots" or "all") return true end,
-	},
-	{
-		label = "Party order",
-		value = function() return ForeverRingsDB.partyOrder == "role" and "By role" or "Group order" end,
-		help = "By role: you on top, the tank always right, a\nhealer left and DPS below, so they never move.\nGroup order: everyone in the order of your group.",
-		change = function() return ns.SetPartyOrder(ForeverRingsDB.partyOrder == "role" and "group" or "role") end,
-	},
-	{
-		label = "Ring opacity",
-		value = function() return math.floor((ForeverRingsDB.opacity or 1) * 100 + 0.5) .. "%" end,
-		help = "How see-through a ring is, except the slot you\naim at: that one always stays fully visible.\n0% shows only what you aim at.",
-		change = function(step) ns.SetOpacity(Cycle(ns.OPACITIES, ForeverRingsDB.opacity or 1, -step)) return true end,
-	},
-	{
-		label = "Main ring",
-		value = function() return state.confirmReset and "|cffff5555Press again|r" or "Reset" end,
-		help = "Puts Main back to its default slots: Food, Mounts,\nBag, Quest, Markers, Tools, Menu and Settings.",
-		accept = "reset",
+	more = {
+		{
+			label = "Style",
+			value = function() return ForeverRingsDB.style == "classic" and "Classic" or "Clean" end,
+			help = "Clean: round icons on a dark disc.\nClassic: Blizzard-style borders and glow.",
+			change = function(step) ns.SetStyle(Cycle(ns.STYLES, ForeverRingsDB.style, step)) return true end,
+		},
+		{
+			label = "Ring opacity",
+			value = function() return math.floor((ForeverRingsDB.opacity or 1) * 100 + 0.5) .. "%" end,
+			help = "How see-through a ring is, except the slot you\naim at: that one always stays fully visible.\n0% shows only what you aim at.",
+			change = function(step) ns.SetOpacity(Cycle(ns.OPACITIES, ForeverRingsDB.opacity or 1, -step)) return true end,
+		},
+		{
+			label = "Tap to repeat",
+			value = function() return ForeverRingsDB.tapRepeat and "On" or "Off" end,
+			help = "Tap a ring button without aiming to use the\nlast thing you picked from that ring again.",
+			change = function() return ns.SetTapRepeat(not ForeverRingsDB.tapRepeat) end,
+		},
+		{
+			label = "Hold still while aiming",
+			value = function() return ForeverRingsDB.holdCamera and "On" or "Off" end,
+			help = "While a ring is open, the stick you aim with only\naims: the right stick doesn't turn the camera, the\nleft stick doesn't walk.",
+			change = function() ns.SetHoldCamera(not ForeverRingsDB.holdCamera) return true end,
+		},
+		{
+			label = "Main ring",
+			value = function() return state.confirmReset and "|cffff5555Press again|r" or "Reset" end,
+			help = "Puts Main back to its default slots: Food, Mounts,\nBag, Quest, Markers, Tools, Menu and Settings.",
+			accept = "reset",
+		},
 	},
 }
+local PAGE_NAMES = { party = "Party ring", more = "More" }
+
+local function PageRows()
+	return PAGES[state.page]
+end
 
 -- Widgets -----------------------------------------------------------------------
 
@@ -404,7 +440,14 @@ local function CurrentRingKey()
 	return ui.ringKeys[state.ringIndex]
 end
 
+-- Hints are written for the gamepad; on a keyboard they name its keys.
+local KEY_NAMES = { A = "Enter", B = "Esc", X = "Del", Y = "F2", LB = "M", RB = "Tab" }
+
 local function SetHint(text)
+	if state.keyboard then
+		text = text:gsub("LB/RB", "Tab"):gsub("D%-pad left/right", "Left/Right"):gsub("Right stick jump   ", "")
+			:gsub("%f[%w]%u%u?%f[%W]", KEY_NAMES)
+	end
 	ui.hint:SetText(state.message and ("|cffffd100" .. state.message .. "|r   " .. text) or text)
 end
 
@@ -466,7 +509,7 @@ local function PreviewSlices(key)
 		slices[i] = slice
 	end
 	if state.mode ~= "list" and ns.IsEditable(key) and #slices < ns.MAX_SLICES then
-		slices[#slices + 1] = { add = true, name = "Add" }
+		slices[#slices + 1] = { add = true, name = "Add", type = "add" }
 	end
 	return slices
 end
@@ -474,15 +517,17 @@ end
 local function RenderPreview(key, selected)
 	local slices = PreviewSlices(key)
 	local n = #slices
+	local angles = ns.Layout(slices, key == "party")
 	for i, slice in ipairs(slices) do
 		local slot = ui.slots[i] or CreateSlot(ui.preview)
 		ui.slots[i] = slot
 		slot.index = i
-		local angle = math.rad((i - 1) * 360 / n)
+		local angle = math.rad(angles[i])
 		slot:ClearAllPoints()
 		slot:SetPoint("CENTER", ui.preview, "CENTER", math.sin(angle) * PREVIEW_RADIUS, math.cos(angle) * PREVIEW_RADIUS)
 		slot.icon:SetTexture(slice.add and nil or (slice.icon or QUESTION_MARK))
-		slot.icon:SetShown(not slice.add)
+		slot.icon:SetShown(not slice.add and not slice.empty)
+		slot.icon:SetAlpha(state.moving and state.moving ~= i and 0.5 or 1)
 		slot.plus:SetShown(slice.add == true)
 		slot.disc:SetShown(i == selected)
 		slot:Show()
@@ -552,7 +597,7 @@ local function RenderRings()
 		for i, slice in ipairs(slices) do
 			local keyName = ns.ShortKey(slice.bind)
 			items[i] = slice.add and { text = "|cff59bfff+ Add|r", icon = false }
-				or { text = (slice.name or "?") .. (keyName and ("  |cff59bfff[" .. keyName .. "]|r") or ""), icon = slice.icon }
+				or { right = ns.PLACE_NAMES[i], text = (slice.name or "?") .. (keyName and ("  |cff59bfff[" .. keyName .. "]|r") or ""), icon = slice.icon }
 		end
 		ui.listTitle:SetText(ns.RingLabel(key))
 		RenderList(items, state.slot)
@@ -605,12 +650,16 @@ local function RenderRings()
 			return SetHint("A choose spell" .. (spell and "   X clear spell" or "") .. "   B back")
 		end
 		if ns.IsEditable(key) then
+			if state.moving then
+				ui.info:SetText("Choose the slot to trade places with.")
+				return SetHint("|cffffd100Moving " .. (slices[state.moving].name or "?") .. "|r   A swap   B cancel")
+			end
 			if state.confirmClear == state.slot then
 				ui.info:SetText("")
 				return SetHint("|cffff5555Press X (or right-click) again to clear this slot|r   B cancel")
 			end
-			ui.info:SetText(("Slot %d of %d.  Each ring holds up to %d.\n|cff888888Drag a spell, item, mount or macro onto a slot.\nRight-click a slot to clear it.|r"):format(state.slot, #slices, ns.MAX_SLICES))
-			return SetHint("Up/Down slot   A choose   X clear   RB key" .. (key ~= "main" and "   Y rename" or "") .. "   B back")
+			ui.info:SetText(("Slot %d of %d: |cffffffff%s|r.\n|cff888888Slots stay where they are when you add more.\nDrag a spell, item, mount or macro onto a slot.\nRight-click a slot to clear it.|r"):format(state.slot, ns.MAX_SLICES, (ns.PLACE_NAMES[state.slot] or ""):lower()))
+			return SetHint("Right stick jump   A choose   X clear   LB move   RB key" .. (key ~= "main" and "   Y rename" or "") .. "   B back")
 		end
 		ui.info:SetText("This ring fills itself from your bags and collection.")
 		return SetHint("Up/Down look around   B back")
@@ -656,16 +705,18 @@ local function RenderRings()
 end
 
 local function RenderSettings()
-	local items = {}
-	for i, setting in ipairs(SETTINGS) do
+	local rows, items = PageRows(), {}
+	state.settingIndex = math.min(state.settingIndex, #rows)
+	for i, setting in ipairs(rows) do
 		items[i] = { text = setting.label, right = "|cffffffff" .. setting.value() .. "|r", icon = false }
 	end
-	ui.listTitle:SetText("Settings")
+	local setting, sub = rows[state.settingIndex], PAGE_NAMES[state.page]
+	ui.listTitle:SetText("Settings" .. (sub and ("  |cff888888>  " .. sub .. "|r") or ""))
 	RenderList(items, state.settingIndex)
-	RenderPreview("main")
+	RenderPreview(state.page == "party" and "party" or "main")
 	ui.preview:SetAlpha(1)
-	ui.info:SetText(SETTINGS[state.settingIndex].help)
-	SetHint(SETTINGS[state.settingIndex].accept and "A change   B close" or "D-pad left/right change   B close")
+	ui.info:SetText(setting.help)
+	SetHint((setting.page and "A open" or setting.accept and "A change" or "D-pad left/right change") .. (sub and "   B back" or "   B close"))
 end
 
 -- Small buttons above the list while editing a ring: Back, Rename, + and -.
@@ -674,7 +725,7 @@ local function RenderToolbar()
 	local rings = not state.capture and state.tab == "rings" and key ~= nil
 	local editing = rings and state.mode == "edit" and ns.IsEditable(key)
 	local picking = rings and state.mode == "pick"
-	ui.back:SetShown(rings and state.mode ~= "list")
+	ui.back:SetShown(rings and state.mode ~= "list" or not state.capture and state.tab == "settings" and state.page ~= "main")
 	for _, b in ipairs(ui.categories) do
 		b:SetShown(picking)
 	end
@@ -682,13 +733,14 @@ local function RenderToolbar()
 	ui.list:SetPoint("TOPLEFT", 20, picking and LIST_Y_PICK or LIST_Y)
 	ui.rename:SetShown(editing and key ~= "main")
 	ui.keyButton:SetShown(editing)
+	ui.moveButton:SetShown(editing)
 	ui.plus:SetShown(editing)
 	ui.minus:SetShown(editing)
 	if state.tab ~= "rings" or state.mode ~= "list" then
 		state.col = nil
 	end
-	if state.mode ~= "edit" then
-		state.confirmClear = nil
+	if state.mode ~= "edit" or state.tab ~= "rings" then
+		state.confirmClear, state.moving = nil, nil
 	end
 end
 
@@ -808,7 +860,17 @@ function actions.rings(action)
 			-- Rows are the buttons (or the one spell), not the group members.
 			count = ns.PartySpellCount()
 		end
-		if action == "left" or action == "up" then
+		if state.moving and (action == "accept" or action == "move" or action == "prevTab") then
+			local from = state.moving
+			state.moving = nil
+			if from ~= state.slot then
+				Try(ns.SwapSlots(key, from, state.slot))
+			end
+		elseif state.moving and action == "back" then
+			state.moving = nil
+		elseif state.moving and not (action == "left" or action == "up" or action == "right" or action == "down") then
+			return
+		elseif action == "left" or action == "up" then
 			state.slot = Move(state.slot, -1, count)
 		elseif action == "right" or action == "down" then
 			state.slot = Move(state.slot, 1, count)
@@ -816,6 +878,8 @@ function actions.rings(action)
 			-- RB: the selected slot's own key.
 			state.captureSlot = { key, state.slot }
 			StartCapture("slot")
+		elseif (action == "prevTab" or action == "move") and ns.IsEditable(key) and ForeverRingsDB.rings[key].slots[state.slot] then
+			state.moving = state.slot
 		elseif action == "accept" and key == "party" then
 			for i, picker in ipairs(PICKERS) do
 				if picker.label == "Spells" then
@@ -897,15 +961,18 @@ function actions.rings(action)
 end
 
 function actions.settings(action)
-	local setting = SETTINGS[state.settingIndex]
+	local setting = PageRows()[state.settingIndex]
 	if action == "up" or action == "down" then
-		state.settingIndex = Move(state.settingIndex, action == "up" and -1 or 1, #SETTINGS)
+		state.settingIndex = Move(state.settingIndex, action == "up" and -1 or 1, #PageRows())
 	elseif action == "prevTab" or action == "nextTab" then
 		state.tab = "rings"
 	elseif (action == "left" or action == "right") and setting.change then
 		Try(setting.change(action == "left" and -1 or 1))
 	elseif action == "accept" then
-		if setting.accept == "capture" then
+		if setting.page then
+			state.pageIndex = state.settingIndex
+			state.page, state.settingIndex = setting.page, 1
+		elseif setting.accept == "capture" then
 			StartCapture("config")
 		elseif setting.accept == "reset" then
 			if state.confirmReset then
@@ -920,6 +987,8 @@ function actions.settings(action)
 		elseif setting.change then
 			Try(setting.change(1))
 		end
+	elseif action == "back" and state.page ~= "main" then
+		state.page, state.settingIndex = "main", state.pageIndex or 1
 	elseif action == "back" then
 		Close()
 	end
@@ -942,6 +1011,29 @@ NextCell = function(key, col, step)
 		return nil
 	end
 	return col > 0 and col or nil
+end
+
+-- In a ring the right stick points at slots, like it does in the real ring.
+local STICK = { PADRSTICKUP = "up", PADRSTICKRIGHT = "right", PADRSTICKDOWN = "down", PADRSTICKLEFT = "left" }
+local stickHeld = {}
+
+local function StickJump(button, down)
+	stickHeld[STICK[button]] = down or nil
+	local key = CurrentRingKey()
+	if state.tab ~= "rings" or state.mode ~= "edit" or not key or key == "party" then
+		return false
+	end
+	local dx = (stickHeld.right and 1 or 0) - (stickHeld.left and 1 or 0)
+	local dy = (stickHeld.up and 1 or 0) - (stickHeld.down and 1 or 0)
+	if down and (dx ~= 0 or dy ~= 0) then
+		local _, dirs = ns.Layout(PreviewSlices(key))
+		local slot = dirs[math.floor(math.deg(math.atan2(dx, dy)) / 45 + 0.5) % 8]
+		if slot and slot ~= state.slot then
+			state.slot, state.message, state.confirmClear = slot, nil, nil
+			Render()
+		end
+	end
+	return true
 end
 
 local function HandleKey(key)
@@ -1028,6 +1120,9 @@ SlotClicked = function(index, button)
 	elseif button == "RightButton" then
 		state.mode, state.slot = "edit", index
 		return HandleKey("PAD3")
+	elseif state.moving then
+		state.slot = index
+		return HandleKey("PAD1")
 	elseif state.mode == "edit" and state.slot == index then
 		return HandleKey("PAD1")
 	else
@@ -1302,6 +1397,7 @@ local function Build()
 		hit:SetScript("OnClick", function()
 			if not state.capture then
 				state.tab, state.mode, state.message, state.confirmDelete, state.col = tab[2], "list", nil, nil, nil
+				state.page = "main"
 				Render()
 			end
 		end)
@@ -1366,6 +1462,7 @@ local function Build()
 	ui.rename = SmallButton("Rename", 70, 60, function() HandleKey("PAD4") end)
 	ui.back = SmallButton("Back", 56, 134, function() HandleKey("ESCAPE") end)
 	ui.keyButton = SmallButton("Key", 44, 194, function() HandleKey("PADRSHOULDER") end)
+	ui.moveButton = SmallButton("Move", 56, 242, function() HandleKey("M") end)
 
 	local list = CreateFrame("Frame", nil, frame)
 	list:SetSize(LIST_WIDTH, VISIBLE_ROWS * ROW_HEIGHT)
@@ -1528,6 +1625,7 @@ local function Build()
 		end
 		self:SetPropagateKeyboardInput(KEYS[key] == nil)
 		if KEYS[key] then
+			state.keyboard = true
 			HandleKey(key)
 		end
 	end)
@@ -1537,7 +1635,15 @@ local function Build()
 				FinishCapture(WithModifiers(button))
 			end
 		elseif KEYS[button] then
-			HandleKey(button)
+			state.keyboard = false
+			if not (STICK[button] and StickJump(button, true)) then
+				HandleKey(button)
+			end
+		end
+	end)
+	frame:SetScript("OnGamePadButtonUp", function(_, button)
+		if STICK[button] then
+			StickJump(button, false)
 		end
 	end)
 	frame:SetScript("OnEvent", function()
@@ -1605,6 +1711,10 @@ function ns.ToggleConfig()
 		Build()
 	end
 	state.mode, state.message, state.capture, state.col = "list", nil, nil, nil
+	state.page, state.moving, stickHeld = "main", nil, {}
+	if state.keyboard == nil then
+		state.keyboard = ns.UsesKeyboard()
+	end
 	ui.frame:Show()
 	ns.configOpen = true
 	ns.ApplyRingBindings()

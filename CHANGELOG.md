@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0-beta1
+
+Aiming is rebuilt from the ground up, and it works the same in and out of combat.
+
+- **Every slot has its own fixed direction**: up, right, down, left, then the diagonals. Adding or removing slots never moves the others. Your existing rings are converted so slots stay (nearly) where they were.
+- **What's lit is what you get.** One selection, shared by the highlight and the action. Between two slots, the aim stays on the one you came from.
+- **Bag ring: items keep their own place**, also after a relog. The potion you buy back lands where it always was.
+- **Full keyboard support**: aim with the arrow keys (or WASD, in Settings), Enter selects, Esc goes back. Hints name the keys of whatever you're using.
+- **Simpler settings**: one short page, with *Party ring* and *More* for the rest.
+- **Ring editor**: point the right stick at a slot to select it, and move slots (LB, M or the Move button).
+- Fixed: after a crash with a ring open, the camera could stay slow.
+
 ## 0.7.2
 
 Thanks for the reports on CurseForge, these were real bugs:

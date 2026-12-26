@@ -3,6 +3,7 @@
 
 local ns = {}
 assert(loadfile("Snippets.lua"))("ForeverRings", ns)
+assert(loadfile("Data.lua"))("ForeverRings", ns)
 
 local function Handle(attrs)
 	local h = { attrs = attrs or {}, shown = false, bindings = {}, w = 1000, h = 600, mouse = { 0.5, 0.5 } }
@@ -33,6 +34,14 @@ end
 
 local function Ring(key, slices)
 	header.attrs["r:" .. key .. ":n"] = #slices
+	local typed = {}
+	for i, s in ipairs(slices) do
+		typed[i] = { type = s[1] }
+	end
+	local angles, dirs = ns.Layout(typed, key == "party")
+	for i = 1, 8 do
+		header.attrs["r:" .. key .. ":a" .. i], header.attrs["r:" .. key .. ":d" .. (i - 1)] = angles[i], dirs[i - 1]
+	end
 	for i, s in ipairs(slices) do
 		header.attrs["r:" .. key .. ":t" .. i] = s[1]
 		header.attrs["r:" .. key .. ":v" .. i] = s[2]
@@ -43,11 +52,14 @@ end
 local function Setup()
 	header = Handle({
 		depth = 0,
-		["key-up"] = "PADRSTICKUP", ["key-right"] = "PADRSTICKRIGHT",
-		["key-down"] = "PADRSTICKDOWN", ["key-left"] = "PADRSTICKLEFT",
-		["key-confirm"] = "PAD1", ["key-back"] = "PAD2",
-		["key-x"] = "PAD3", ["key-y"] = "PAD4",
 	})
+	for i, grab in ipairs({
+		{ "PADRSTICKUP", "Dir_up" }, { "PADRSTICKRIGHT", "Dir_right" }, { "PADRSTICKDOWN", "Dir_down" }, { "PADRSTICKLEFT", "Dir_left" },
+		{ "PAD1", "Confirm" }, { "PAD2", "Back" }, { "PAD3", "ButtonX" }, { "PAD4", "ButtonY" },
+	}) do
+		header.attrs.grabs = i
+		header.attrs["grab" .. i], header.attrs["grab" .. i .. "-to"] = grab[1], "ForeverRings" .. grab[2]
+	end
 	Ring("main", { { "ring", "food" }, { "spell", 111 }, { "ring", "mount" }, { "item", "item:6948" } })
 	Ring("food", {
 		{ "item", "item:1" }, { "item", "item:2" }, { "item", "item:3" }, { "item", "item:4" },
@@ -118,13 +130,13 @@ Test("diagonal picks between directions on an 8-slice ring", function()
 	Dir("up", true)
 	Dir("right", true)
 	Run("trigger", t, false)
-	Eq(t.attrs.item, "item:2", "up-right = slice 2")
+	Eq(t.attrs.item, "item:5", "up-right = slot 5")
 end)
 
 Test("all 8 directions map to their own slice", function()
 	local combos = {
-		{ "up" }, { "up", "right" }, { "right" }, { "down", "right" },
-		{ "down" }, { "down", "left" }, { "left" }, { "up", "left" },
+		{ "up" }, { "right" }, { "down" }, { "left" },
+		{ "up", "right" }, { "down", "right" }, { "down", "left" }, { "up", "left" },
 	}
 	for i, combo in ipairs(combos) do
 		Setup()
@@ -157,7 +169,7 @@ Test("A in a sub-ring uses the item", function()
 	Dir("up", false)
 	Dir("down", true)
 	Eq(Run("confirm", a, true), nil, "click proceeds")
-	Eq(a.attrs.item, "item:5", "down = slice 5")
+	Eq(a.attrs.item, "item:3", "down = slot 3")
 	Eq(header.shown, false, "closed")
 end)
 
@@ -177,7 +189,7 @@ Test("A on a sub-ring while holding the trigger, then release picks from it", fu
 	Dir("up", false)
 	Dir("left", true)
 	Run("trigger", t, false)
-	Eq(t.attrs.item, "item:7", "left = slice 7")
+	Eq(t.attrs.item, "item:4", "left = slot 4")
 end)
 
 Test("action bar click: opens, stays open, a second click picks", function()
@@ -232,7 +244,7 @@ Test("release-pick: letting go of the stick picks", function()
 	Dir("right", true)
 	Eq(Run("direction", dirs.right, false), false, "half a diagonal: nothing yet")
 	Eq(Run("direction", dirs.up, false), nil, "all let go: picks")
-	Eq(dirs.up.attrs.item, "item:2", "up-right")
+	Eq(dirs.up.attrs.item, "item:5", "up-right")
 	Eq(header.shown, false, "closed")
 	Eq(Run("trigger", t, false), false, "ring button release does nothing")
 end)
@@ -247,7 +259,7 @@ Test("release-pick goes into a sub-ring, then picks there", function()
 	Eq(header.shown, true, "still open")
 	Dir("left", true)
 	Eq(Run("direction", dirs.left, false), nil, "picks")
-	Eq(dirs.left.attrs.item, "item:7", "left = slice 7")
+	Eq(dirs.left.attrs.item, "item:4", "left = slot 4")
 end)
 
 Test("mouse aims from the middle of the ring, wherever it was when the ring opened", function()
@@ -304,11 +316,11 @@ Test("tap repeats the last action used from that ring", function()
 	Dir("left", true)
 	Run("trigger", t, false)
 	Dir("left", false)
-	Eq(t.attrs.item, "item:7", "first use")
+	Eq(t.attrs.item, "item:4", "first use")
 	t.attrs.item = nil
 	Run("trigger", t, true)
 	Eq(Run("trigger", t, false), nil, "tap fires")
-	Eq(t.attrs.item, "item:7", "repeated")
+	Eq(t.attrs.item, "item:4", "repeated")
 	Eq(header.shown, false, "closed")
 end)
 
@@ -331,7 +343,7 @@ Test("letting go of a diagonal one half at a time keeps the diagonal", function(
 	Dir("right", false)
 	Dir("up", false)
 	Run("trigger", t, false)
-	Eq(t.attrs.item, "item:2", "up-right")
+	Eq(t.attrs.item, "item:5", "up-right")
 end)
 
 Test("the kept selection resets for a sub-ring", function()
@@ -341,7 +353,7 @@ Test("the kept selection resets for a sub-ring", function()
 	Dir("up", false)
 	Run("trigger", t, false)
 	Eq(header.attrs.active, "food", "entered food")
-	Eq(header.attrs["aim-dx"], nil, "aim cleared")
+	Eq(header.attrs.sel, nil, "aim cleared")
 	Eq(Run("confirm", Handle({}), true), false, "nothing selected yet")
 end)
 
@@ -360,13 +372,13 @@ Test("actions from a sub-ring count as last used for the ring you opened", funct
 	Run("trigger", t, false)        -- into food
 	Dir("up", false)
 	Dir("right", true)
-	Run("confirm", Handle({}), true) -- food slice 3
+	Run("confirm", Handle({}), true) -- food slot 2
 	Eq(header.attrs["last:main:t"], "item", "stored under main")
-	Eq(header.attrs["last:main:v"], "item:3", "value")
+	Eq(header.attrs["last:main:v"], "item:2", "value")
 	Dir("right", false)
 	Run("trigger", t, true)
 	Run("trigger", t, false)
-	Eq(t.attrs.item, "item:3", "tapping main repeats it")
+	Eq(t.attrs.item, "item:2", "tapping main repeats it")
 end)
 
 Test("macro slices load their text into macrotext", function()
@@ -485,6 +497,45 @@ Test("a sub-ring gets its own slot keys", function()
 	Eq(header.attrs.active, "lock", "into the sub-ring")
 	Eq(header.bindings.PAD4, "ForeverRingsSlot1", "its key")
 	Eq(header.bindings.PAD3, "ForeverRingsButtonX", "main's key gone")
+end)
+
+-- 1.0: fixed places ------------------------------------------------------------
+
+Test("a slot keeps its direction however many slots the ring has", function()
+	local first = { [0] = 1, [2] = 2, [4] = 3, [6] = 4 }
+	for n = 1, 8 do
+		local slices = {}
+		for i = 1, n do slices[i] = { type = "item" } end
+		local angles, dirs = ns.Layout(slices)
+		for i = 1, n do
+			Eq(angles[i], ns.PLACES[i], n .. " slots, slot " .. i)
+			Eq(dirs[ns.PLACES[i] / 45], i, n .. " slots, direction of slot " .. i)
+		end
+		for d, i in pairs(first) do
+			if i <= n then Eq(dirs[d], i, "straight direction " .. d) end
+		end
+	end
+end)
+
+Test("between two slots the aim stays on the one you came from", function()
+	local t = Handle({ ring = "main" })     -- four slots: no diagonals
+	Run("trigger", t, true)
+	Dir("right", true)
+	Dir("up", true)
+	Eq(header.attrs.sel, 2, "still right")
+end)
+
+Test("every pizza slice of the Party ring can be reached", function()
+	for n = 1, 5 do
+		local slices, seen = {}, {}
+		for i = 1, n do slices[i] = { type = "target" } end
+		local _, dirs = ns.Layout(slices, true)
+		for d = 0, 7 do
+			assert(dirs[d], n .. " members: direction " .. d .. " is dead")
+			seen[dirs[d]] = true
+		end
+		for i = 1, n do assert(seen[i], n .. " members: slice " .. i .. " unreachable") end
+	end
 end)
 
 print(("%d passed, %d failed"):format(passed, failed))
