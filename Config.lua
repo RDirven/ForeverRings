@@ -302,7 +302,7 @@ local PAGES = {
 				local how = ForeverRingsDB.partyOpen
 				return how == "hold" and "Hold" or how == "toggle" and "Toggle" or "Tap"
 			end,
-			help = "Hover cast. Tap: tap, aim, one heal, it closes.\nToggle: tap, heal as many as you like, tap again\nto close. Hold: open while you hold the button, let\ngo to close (needs a key: /frings bind party <key>).",
+			help = "Hover cast. Tap: tap, aim, one heal, it closes.\nToggle: tap, heal as many as you like, tap again\nto close. Hold: open while you hold the button, let\ngo to close (set the button under Party hold key).",
 			change = function(step)
 				local order = { "tap", "toggle", "hold" }
 				local now = 1
@@ -310,6 +310,18 @@ local PAGES = {
 					if how == ForeverRingsDB.partyOpen then now = i end
 				end
 				return ns.SetPartyOpen(order[(now - 1 + (step or 1)) % #order + 1])
+			end,
+		},
+		{
+			label = "Party hold key",
+			value = function() return BindingText(ForeverRingsDB.binds.party) end,
+			help = "Press A, then a button (L2 for example): the Party\nring is open while you hold it and gone when you let\ngo. Left or right removes it. The button does nothing\nelse while it's set.",
+			accept = "partykey",
+			change = function()
+				if not ForeverRingsDB.binds.party then
+					return nil, "No key set. Press A to pick one."
+				end
+				return ns.BindRing("party", nil)
 			end,
 		},
 		{
@@ -329,6 +341,12 @@ local PAGES = {
 			value = function() return ForeverRingsDB.partyBuffs == "all" and "All" or "HoTs only" end,
 			help = "Party ring: which of your buffs show (green circle\nand icons). HoTs only skips anything over five minutes,\nlike Blessing of the Bronze. Hide one by name with\n/frings hidebuff <name>.",
 			change = function() ns.SetPartyBuffs(ForeverRingsDB.partyBuffs == "all" and "hots" or "all") return true end,
+		},
+		{
+			label = "HoT circle",
+			value = function() return ForeverRingsDB.hotCircle and "On" or "Off" end,
+			help = "Party ring: a green circle round the name of whoever\nhas your HoT. Off keeps just the icons.",
+			change = function() ForeverRingsDB.hotCircle = not ForeverRingsDB.hotCircle return true end,
 		},
 	},
 	more = {
@@ -758,7 +776,8 @@ Render = function()
 		elseif state.capture == "bar" then
 			ui.capture:SetText("Press the action bar button where " .. ns.RingLabel(state.barPick) .. " should go\n(for example L2 + Triangle), or click one: the ring is on\nyour cursor. An empty one is best.\n\n|cff888888Right-click here or wait 15 seconds to cancel.|r")
 		else
-			ui.capture:SetText("Press the button that opens this screen.\n\n|cff888888B, Esc or right-click cancels.|r")
+			ui.capture:SetText(state.capture == "party" and "Hold which button for the Party ring?\n\n|cff888888B, Esc or right-click cancels.|r"
+				or "Press the button that opens this screen.\n\n|cff888888B, Esc or right-click cancels.|r")
 		end
 		ui.capture:Show()
 		SetHint("")
@@ -974,6 +993,8 @@ function actions.settings(action)
 			state.page, state.settingIndex = setting.page, 1
 		elseif setting.accept == "capture" then
 			StartCapture("config")
+		elseif setting.accept == "partykey" then
+			StartCapture("party")
 		elseif setting.accept == "reset" then
 			if state.confirmReset then
 				state.confirmReset = nil
@@ -1327,6 +1348,9 @@ local function FinishCapture(key)
 		Say("Settings button: " .. key)
 		state.capture = nil
 	elseif Try(ns.BindRing(target, key)) then
+		if target == "party" then
+			ns.SetPartyOpen("hold")
+		end
 		local warning = ns.BindingWarning(key)
 		Say(ns.RingLabel(target) .. " button: " .. key .. (warning and ("  " .. warning) or ""))
 		state.capture = nil
@@ -1633,6 +1657,11 @@ local function Build()
 		if state.capture then
 			if not IsEmulatedModifier(button) then
 				FinishCapture(WithModifiers(button))
+			elseif state.capture == "party" then
+				state.capture = nil
+				Say("The game uses that button as Shift, Ctrl or Alt, so a ring can't sit on it.")
+				ApplyBindings()
+				Render()
 			end
 		elseif KEYS[button] then
 			state.keyboard = false

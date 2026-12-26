@@ -49,6 +49,7 @@ local DEFAULTS = {
 	partyOpen = "tap",    -- Hover cast: "tap" one heal closes | "toggle" open until pressed again | "hold" open while held
 	partyFill = "crust",  -- Party ring health grows from the "crust" inward or the "centre" outward
 	partyBuffs = "hots",  -- your buffs shown: "hots" (up to five minutes) | "all"
+	hotCircle = true,     -- green circle round the name of whoever has your HoT
 	hiddenBuffs = {},     -- [lower-case name] = true: never shown on the Party ring
 	last = {},
 	keyboard = "arrows", -- aim with "arrows" | "wasd" (arrows and WASD) | "off"
@@ -218,6 +219,7 @@ local function CreateHeader()
 		button:SetAttribute("useOnKeyDown", false)
 	end
 	SecureButton("ForeverRingsConfirm", ns.snippets.confirm, { "AnyDown" }):SetAttribute("useOnKeyDown", true)
+	SecureButton("ForeverRingsAgain", ns.snippets.again, { "AnyDown" }):SetAttribute("useOnKeyDown", true)
 	SecureButton("ForeverRingsBack", ns.snippets.back, { "AnyDown" })
 	SecureButton("ForeverRingsButtonX", ns.snippets.buttonx, { "AnyDown" }):SetAttribute("useOnKeyDown", true)
 	SecureButton("ForeverRingsButtonY", ns.snippets.buttony, { "AnyDown" }):SetAttribute("useOnKeyDown", true)
@@ -320,6 +322,13 @@ local function RefreshAll()
 			keyed = keyed or slice.bind ~= nil
 		end
 		header:SetAttribute(prefix .. "keys", keyed or nil)
+		local own = ns.RingBarKeys(key)
+		for i, binding in ipairs(own) do
+			header:SetAttribute(prefix .. "own" .. i, binding)
+		end
+		header:SetAttribute(prefix .. "ownn", #own)
+		header:SetAttribute(prefix .. "ownkey", ForeverRingsDB.binds[key])
+		header:SetAttribute(prefix .. "owntrigger", "ForeverRingsTrigger_" .. key)
 		local center = ns.autoRings[key] and ns.autoRings[key].center
 		header:SetAttribute(prefix .. "ct", center and center.type or nil)
 		header:SetAttribute(prefix .. "cv", center and center.value or nil)
@@ -564,6 +573,46 @@ local function SlotForBinding(key)
 	return slot and HasAction(slot) and slot or nil
 end
 
+-- The keys of the action bar button this ring sits on. Empty when the game
+-- pages its bar for L2/R2 itself: then the slot belongs to no button now.
+function ns.RingBarKeys(key)
+	local keys = {}
+	local slot = ns.RingOnBar(key)
+	if not slot then
+		return keys
+	end
+	-- "Spell per button" keeps its heals: B closes that one.
+	local mode = key == "party" and ForeverRingsDB.partyHeals
+	local taken = {}
+	-- Keys you aim with keep aiming.
+	for _, dir in ipairs(INPUTS[ForeverRingsDB.input] or INPUTS.rstick) do
+		taken[dir] = true
+	end
+	for _, set in ipairs(KEYBOARD[ForeverRingsDB.keyboard] or {}) do
+		for _, dir in ipairs(set) do
+			taken[dir] = true
+		end
+	end
+	if mode == "buttons" then
+		for face in pairs(ForeverRingsDB.partyButtons) do
+			taken[FACE_KEYS[face] or ""] = true
+		end
+	end
+	for command, frameName in pairs(BAR_FRAMES) do
+		for i = 1, 12 do
+			local frame = _G[frameName .. i]
+			if frame and frame.action == slot then
+				for _, binding in ipairs({ GetBindingKey(command .. i) }) do
+					if not taken[binding] then
+						keys[#keys + 1] = binding
+					end
+				end
+			end
+		end
+	end
+	return keys
+end
+
 -- Name of what's in an action slot, for showing it.
 function ns.ActionName(slot)
 	local kind, id = GetActionInfo(slot)
@@ -588,7 +637,8 @@ function ns.HoverBarSlots()
 	end
 	local slots = {}
 	for face, key in pairs(FACE_KEYS) do
-		slots[face] = SlotForBinding(key)
+		-- Not plain B: without an own spell it closes the ring.
+		slots[face] = face ~= "b" and SlotForBinding(key) or nil
 		for _, layer in ipairs({ "l", "r" }) do
 			if modOf[layer] then
 				slots[layer .. "-" .. face] = SlotForBinding(modOf[layer] .. key)
@@ -774,6 +824,9 @@ function ns.BindRing(key, binding)
 	for _, oldKey in ipairs(old) do
 		SetBinding(oldKey)
 	end
+	if #old > 0 then
+		SaveBindings(GetCurrentBindingSet())
+	end
 	if binding then
 		-- One ring per button.
 		for other, b in pairs(ForeverRingsDB.binds) do
@@ -781,12 +834,12 @@ function ns.BindRing(key, binding)
 				ForeverRingsDB.binds[other] = nil
 			end
 		end
-		SetBindingClick(binding, "ForeverRingsTrigger_" .. key, "LeftButton")
 	end
+	-- Only an override (ApplyRingBindings): the game's own binding on this
+	-- button stays saved and comes back when the ring lets go of it.
 	ForeverRingsDB.binds[key] = binding
-	SaveBindings(GetCurrentBindingSet())
 	EnsureTrigger(key)
-	ApplyRingBindings()
+	RefreshAll()
 	return true
 end
 

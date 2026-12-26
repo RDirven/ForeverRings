@@ -664,7 +664,7 @@ function Display:UpdateDebuffs()
 		ShowIcons(slot.debuffs, slice.unit and DispelIcons(slice.unit) or {})
 		local hot = ShowIcons(slot.hots, slice.unit and YourHots(slice.unit) or {})
 		slot.hasHot = hot and true or nil
-		slot.rim:SetShown(slot.hasHot or false)
+		slot.rim:SetShown(slot.hasHot and ForeverRingsDB.hotCircle or false)
 	end
 end
 
@@ -850,7 +850,11 @@ function Display:UpdateHint()
 		if layer == "" then
 			parts[#parts + 1] = "L2 / R2 more"
 		end
-		parts[#parts + 1] = "ring button: close"
+		if layer == "" and not ForeverRingsDB.partyHover.b then
+			parts[#parts + 1] = "B close"
+		else
+			parts[#parts + 1] = "ring button: close"
+		end
 		self.hint:SetText(table.concat(parts, "  ·  "))
 		self.hintLayer = layer
 		return

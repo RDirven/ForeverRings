@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: with a ring on A, B, X, Y or a trigger combo, pressing its button again did nothing, because the open ring had taken that button. So *Toggle* never closed. The button now always stays the ring's.
+- Hover cast: **B closes the ring** unless you give B a spell yourself. It no longer takes B's spell from the action bar.
+- **Party hold key** (Settings): pick a button, L2 for example. The Party ring is open while you hold it and gone when you let go.
+- A ring's direct key no longer overwrites the game's own binding: remove the key and the button does its old thing again.
+- **HoT circle** (Settings): turn the green circle off and keep just the icons.
+
 ## 1.0.0-beta1
 
 Aiming is rebuilt from the ground up, and it works the same in and out of combat.

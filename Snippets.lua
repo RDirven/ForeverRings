@@ -15,6 +15,8 @@ local _, ns = ...
 --                       ring stays open; the ring button closes it
 --   r:<ring>:btnk-<id>  "action" when btn-<id> is an action bar slot, not a spell
 --   r:<ring>:k<i>       optional key that picks slot i while the ring is open
+--   r:<ring>:ownn / own<i>   keys of the action bar button the ring sits on
+--   r:<ring>:ownkey / owntrigger   the ring's direct key and its button
 --   r:<ring>:keys       the ring has slot keys: a tap opens it and it stays open
 --   modlayer-<MODS>     "l" or "r": which trigger the client turns into that
 --                       modifier (GamePadEmulate*), e.g. modlayer-ALT- = "l"
@@ -80,6 +82,16 @@ local OPEN = [[
 	owner:ClearBindings()
 ]] .. table.concat(GRAB, "\n") .. [[
 
+	-- The button that opened the ring stays the ring's, whatever was grabbed
+	-- above: a second press reaches it (in a sub-ring too), and so does
+	-- letting go of a held key. Slot keys still win.
+	local own = "r:" .. ((owner:GetAttribute("depth") or 0) > 0 and owner:GetAttribute("stack1") or openKey) .. ":own"
+	for i = 1, owner:GetAttribute(own .. "n") or 0 do
+		owner:SetBindingClick(true, owner:GetAttribute(own .. i), "ForeverRingsAgain")
+	end
+	if owner:GetAttribute(own .. "key") then
+		owner:SetBindingClick(true, owner:GetAttribute(own .. "key"), owner:GetAttribute(own .. "trigger"))
+	end
 	for i = 1, owner:GetAttribute("r:" .. openKey .. ":n") or 0 do
 		local slotKey = owner:GetAttribute("r:" .. openKey .. ":k" .. i)
 		if slotKey then
@@ -329,6 +341,20 @@ ns.snippets = {
 		end
 	end
 ]] .. ACT,
+
+	-- The ring's action bar button pressed again while it's open. Only presses
+	-- count: letting go of the press that opened the ring must do nothing.
+	again = [[
+	if not down or not owner:IsShown() then
+		return false
+	end
+	local closeIfNothing = true
+	local useButton = nil
+	if owner:GetAttribute("r:" .. (owner:GetAttribute("active") or "") .. ":hover") then
+]] .. CLOSE .. [[
+		return false
+	end
+]] .. PICK .. ACT,
 
 	-- A: pick without closing when nothing is selected.
 	confirm = [[

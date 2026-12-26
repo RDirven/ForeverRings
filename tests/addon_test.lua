@@ -1247,7 +1247,8 @@ Test("X then O = Immolate, X then X = Corruption, with the real buttons", functi
 	g.Press("PAD3", false)
 	Eq(#g.casts, 2, "letting go of X fires nothing else")
 	Eq(g.env.ForeverRingsHeader:IsShown(), false, "closed")
-	Eq(g.bindings.PAD3, "CLICK ForeverRingsTrigger_lock:LeftButton", "X opens the ring again")
+	g.Press("PAD3", true)
+	Eq(g.env.ForeverRingsHeader:GetAttribute("active"), "lock", "X opens the ring again")
 end)
 
 Test("keyboard: Q opens, 1 = Immolate, Q again = Corruption, mouse works too", function()
@@ -1544,6 +1545,117 @@ Test("what's lit is what you get: every direction on every ring size", function(
 			g.Press("Q", false)
 		end
 	end
+end)
+
+-- The ring on the action bar, on a button the open ring also uses ----------------
+
+-- Party ring in action slot 4, which the game has on Y (PAD4).
+local function PartyOnY(open)
+	local g = WoW.New(GroupWorld())
+	g.bindings.PAD4 = "ACTIONBUTTON4"
+	g.Login()
+	g.ns.SetPartyHeals("hover")
+	g.ns.SetPartyOpen(open)
+	g.ns.SetSlot("party", 1, { kind = "spell", id = 2061 })
+	g.ns.PlaceRingInSlot("party", 4)
+	g.ns.RefreshAll()
+	return g, g.env.ForeverRingsHeader
+end
+
+Test("Toggle with the ring on Y: pressing Y again closes it", function()
+	local g, h = PartyOnY("toggle")
+	g.ClickButton(g.env.ForeverRingsTrigger_party, true)   -- the action bar macro
+	g.Press("PAD4", false)                                 -- letting go of that press
+	Eq(h:IsShown(), true, "letting go doesn't close it")
+	g.Press("PADRSTICKRIGHT", true)
+	g.Press("PAD1", true)
+	Eq(g.casts[1] and g.casts[1].value, 2061, "heals")
+	Eq(h:IsShown(), true, "stays open")
+	g.Press("PAD4", true)
+	Eq(h:IsShown(), false, "second press closes")
+	Eq(#g.casts, 1, "without casting")
+end)
+
+Test("Hover cast: B closes unless you gave it a spell, even with one on the bar", function()
+	local g = WoW.New(GroupWorld())
+	g.bindings.PAD2 = "ACTIONBUTTON2"
+	g.actions[2] = { "spell", 2061 }
+	g.Login()
+	g.ns.SetPartyHeals("hover")
+	g.Slash("bind party P")
+	g.Press("P", true)
+	g.Press("PADRSTICKRIGHT", true)
+	g.Press("PAD2", true)
+	Eq(#g.casts, 0, "no heal")
+	Eq(g.env.ForeverRingsHeader:IsShown(), false, "closed")
+end)
+
+Test("an ordinary ring on X: pressing X again picks", function()
+	local g = WoW.New(World())
+	g.bindings.PAD3 = "ACTIONBUTTON3"
+	g.Login()
+	g.ns.PlaceRingInSlot("food", 3)
+	g.ns.RefreshAll()
+	g.ClickButton(g.env.ForeverRingsTrigger_food, true)
+	g.Press("PAD3", false)
+	Eq(#g.casts, 0, "letting go of the opening press does nothing")
+	g.Press("PADRSTICKUP", true)
+	g.Press("PAD3", true)
+	Eq(#g.casts, 1, "X again uses the aimed slot")
+end)
+
+Test("a ring on the D-pad, aiming with the D-pad: that direction still aims", function()
+	local g = WoW.New(World())
+	g.bindings.PADDUP = "ACTIONBUTTON3"
+	g.Login()
+	g.ns.SetInput("dpad")
+	g.ns.PlaceRingInSlot("food", 3)
+	g.ns.RefreshAll()
+	g.ClickButton(g.env.ForeverRingsTrigger_food, true)
+	g.Press("PADDUP", false)
+	g.Press("PADDUP", true)
+	Eq(#g.casts, 0, "aims, doesn't pick")
+	Eq(g.env.ForeverRingsHeader:GetAttribute("sel"), 1, "up")
+end)
+
+Test("Party ring held on L2: open while held, and the game's binding survives", function()
+	local g = WoW.New(GroupWorld())
+	g.bindings.PADLTRIGGER = "GAMEBAR"
+	g.Login()
+	local h = g.env.ForeverRingsHeader
+	g.ns.SetPartyHeals("hover")
+	g.ns.SetPartyOpen("hold")
+	g.ns.SetSlot("party", 1, { kind = "spell", id = 2061 })
+	g.ns.BindRing("party", "PADLTRIGGER")
+	g.Press("PADLTRIGGER", true)
+	Eq(h:IsShown(), true, "open while held")
+	g.Press("PADRSTICKRIGHT", true)
+	g.Press("PAD1", true)
+	Eq(g.casts[1] and g.casts[1].value, 2061, "A is plain A, not L2 + A")
+	Eq(h:IsShown(), true, "still open")
+	g.Press("PADLTRIGGER", false)
+	Eq(h:IsShown(), false, "gone when let go")
+	Eq(g.bindings.PADLTRIGGER, "GAMEBAR", "saved binding untouched")
+	g.ns.BindRing("party", nil)
+	g.Press("PADLTRIGGER", true)
+	Eq(h:IsShown(), false, "removed")
+end)
+
+Test("HoT circle off keeps the icons", function()
+	local g = WoW.New(GroupWorld())
+	g.env.C_UnitAuras = { GetAuraDataByIndex = function(unit, index, filter)
+		if unit == "party1" and index == 1 and filter == "HELPFUL|PLAYER" then
+			return { icon = 135953, duration = 12 }
+		end
+	end }
+	g.Login()
+	g.env.ForeverRingsDB.hotCircle = false
+	g.Slash("bind party P")
+	g.Press("P", true)
+	g.Update()
+	local slot = g.ns.display.slots[2]
+	Eq(slot.rim:IsShown(), false, "no circle")
+	Eq(slot.hots[1]:IsShown(), true, "icon")
 end)
 
 print(("%d passed, %d failed"):format(passed, failed))
